@@ -4,171 +4,667 @@
       <router-link to="/portfolio" class="back-link">← 返回作品集</router-link>
       <span class="page-kicker">INTERACTIVE PHYSICS LAB</span>
       <h1>高中力学实验室</h1>
-      <p>选择一个经典模型，调节条件，查看受力、公式和运动过程；也可以进入自由搭建模式组合器材。</p>
+      <p>选一个经典模型，调参数、看受力、读数据；也可以进自由搭建模式，把器材丢进场地看它们真实地落、撞、堆。</p>
     </header>
+
     <section class="scene-library">
-      <div class="library-head"><div><span class="page-kicker">SCENE LIBRARY</span><h2>场景库</h2></div><p>覆盖运动、相互作用、能量、曲线运动、振动与动量中的核心力学模型。</p></div>
+      <div class="library-head">
+        <div>
+          <span class="page-kicker">SCENE LIBRARY</span>
+          <h2>场景库</h2>
+        </div>
+        <p>13 个模型覆盖运动、相互作用、能量、曲线运动、振动与动量。</p>
+      </div>
       <div class="scene-cards">
-        <button v-for="item in scenes" :key="item.id" class="scene-card" :class="{ active: item.id === sceneId }" @click="chooseScene(item.id)"><span class="scene-icon">{{ item.icon }}</span><span><b>{{ item.title }}</b><small>{{ item.topic }}</small></span></button>
+        <button
+          v-for="item in SCENES"
+          :key="item.id"
+          class="scene-card"
+          :class="{ active: item.id === sceneId }"
+          @click="loadScene(item.id)"
+        >
+          <span class="scene-icon">{{ item.icon }}</span>
+          <span class="scene-meta"><b>{{ item.title }}</b><small>{{ item.topic }}</small></span>
+        </button>
       </div>
     </section>
+
     <section class="workbench">
-      <div class="scene-panel">
-        <div ref="sceneHost" class="scene-host" :aria-label="currentScene.title + '三维模拟场景'"></div>
-        <div class="scene-badge"><i :class="{ paused: !playing }"></i>{{ playing ? '模拟运行中' : '实验已暂停' }}</div>
-        <div class="scene-tip">拖动旋转视角 · 滚轮缩放 <span v-if="sceneId === 'free'">· 拖动物体摆放</span></div>
-        <div v-if="sceneId === 'free'" class="object-palette"><span>器材库</span><button @click="addManual('block')">＋ 物块</button><button @click="addManual('ball')">＋ 小球</button><button @click="addManual('cart')">＋ 小车</button><button @click="addManual('spring')">＋ 弹簧</button><button @click="addManual('pulley')">＋ 滑轮</button></div>
-        <div class="scene-controls"><button @click="togglePlay">{{ playing ? 'Ⅱ 暂停' : '▶ 继续' }}</button><button @click="resetSimulation">↺ 重置</button><label><input v-model="showForces" type="checkbox" /> 受力箭头</label><label><input v-model="showTrail" type="checkbox" /> 运动轨迹</label></div>
+      <div class="stage-card">
+        <div ref="host" class="scene-host" :aria-label="scene.title + '三维模拟场景'"></div>
+
+        <div class="stage-top">
+          <span class="stage-badge"><i :class="{ live: playing && !finished }"></i>{{ statusText }}</span>
+          <div class="view-tools">
+            <button
+              v-for="preset in viewPresets"
+              :key="preset.key"
+              :class="{ on: activePreset === preset.key }"
+              @click="setPreset(preset.key)"
+            >{{ preset.label }}</button>
+            <button @click="focusAnchor" title="把视角对准当前研究对象">聚焦</button>
+          </div>
+        </div>
+
+        <div v-if="isFree" class="palette">
+          <span>器材库</span>
+          <button v-for="kind in freeKinds" :key="kind.id" @click="addFree(kind.id)">{{ kind.label }}</button>
+          <button class="ghost" @click="undoFree">撤销</button>
+          <button class="ghost" @click="clearFree">清空</button>
+        </div>
+
+        <div class="playbar">
+          <button class="primary" @click="togglePlay">{{ playLabel }}</button>
+          <button @click="stepOnce">单步</button>
+          <div class="speed">
+            <button v-for="rate in [0.25, 0.5, 1, 2]" :key="rate" :class="{ on: speed === rate }" @click="speed = rate">{{ rate }}×</button>
+          </div>
+          <button @click="resetSim">重置</button>
+          <label><input v-model="showForces" type="checkbox" /> 受力</label>
+          <label><input v-model="showTrail" type="checkbox" /> 轨迹</label>
+        </div>
       </div>
-      <aside class="control-panel">
-        <div class="panel-title"><span>{{ currentScene.title }}参数</span><span class="live-label">实时推演</span></div>
-        <label v-for="control in controls" :key="control.key" class="slider-control"><span>{{ control.label }} <b>{{ formatParam(control) }}{{ control.unit }}</b></span><input v-model.number="params[control.key]" type="range" :min="control.min" :max="control.max" :step="control.step" @input="resetForParameter" /></label>
-        <div v-if="sceneId === 'free'" class="direction-control"><span>施力方向 <b>{{ params.direction }}°</b></span><input v-model.number="params.direction" type="range" min="0" max="359" step="1" /></div>
-        <div class="selected-readout"><span>{{ sceneId === 'free' ? '选中器材' : '实验模型' }}</span><strong>{{ selectedLabel }}</strong><small>{{ currentResult.summary }}</small></div>
-        <div class="divider"></div>
-        <div class="panel-title"><span>计算结果</span><span class="unit-note">g = 9.8 m/s²</span></div>
-        <div class="result-grid"><div v-for="card in currentResult.cards" :key="card.label"><small>{{ card.label }}</small><strong>{{ card.value }} <em>{{ card.unit }}</em></strong></div></div><p class="motion-note">{{ currentResult.motion }}</p>
+
+      <aside class="side">
+        <section class="panel">
+          <div class="panel-title"><span>{{ scene.title }}参数</span><span class="hint">实时推演</span></div>
+          <label v-for="control in controls" :key="control.key" class="slider">
+            <span>{{ control.label }} <b>{{ formatParamValue(control, params[control.key]) }}{{ control.unit }}</b></span>
+            <input v-model.number="params[control.key]" type="range" :min="control.min" :max="control.max" :step="control.step" />
+          </label>
+        </section>
+
+        <section class="panel">
+          <div class="panel-title"><span>实时读数</span><span class="hint">t = {{ timeLabel }} s</span></div>
+          <div v-if="readings.length" class="readouts">
+            <div v-for="row in readings" :key="row.label">
+              <small>{{ row.label }}</small>
+              <strong>{{ row.value }}<em>{{ row.unit }}</em></strong>
+            </div>
+          </div>
+          <p v-else class="empty">自由搭建模式无固定模型读数，可用下方数据表记录选取器材的运动。</p>
+        </section>
+
+        <section class="panel">
+          <div class="panel-title">
+            <span>实验数据</span>
+            <span class="row-actions">
+              <button :disabled="!readings.length" @click="record">记录</button>
+              <button :disabled="!records.length" @click="exportCsv">导出</button>
+              <button :disabled="!records.length" @click="clearRecords">清空</button>
+            </span>
+          </div>
+          <p v-if="!records.length" class="empty">暂停后点「记录」，把当前时刻的读数存成一行数据，最多 20 行。</p>
+          <div v-else class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr><th>t/s</th><th v-for="name in recordColumns" :key="name">{{ name }}</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="(row, index) in records" :key="index">
+                  <td>{{ row.t }}</td>
+                  <td v-for="name in recordColumns" :key="name">{{ row.map[name] }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
       </aside>
     </section>
-    <section class="analysis-section">
-      <div class="section-heading"><div><span class="page-kicker">FORCE & MOTION</span><h2>受力与模型说明</h2></div><p>{{ currentScene.description }}</p></div>
+
+    <section class="analysis">
+      <div class="section-heading">
+        <div><span class="page-kicker">FORCE & MOTION</span><h2>受力与模型说明</h2></div>
+        <p>{{ scene.description }}</p>
+      </div>
       <div class="analysis-grid">
-        <div class="force-card"><h3>当前研究对象受力</h3><div class="force-list"><span v-for="item in currentResult.forces" :key="item.name"><i :class="item.color"></i><span>{{ item.name }}<small>{{ item.note }}</small></span></span></div><p class="model-note">{{ currentResult.assumption }}</p></div>
-        <div class="equation-card"><h3>{{ currentResult.equationTitle }}</h3><p v-for="equation in currentResult.equations" :key="equation" class="equation">{{ equation }}</p><p class="equation highlight">{{ currentResult.conclusion }}</p></div>
+        <div class="info-card">
+          <h3>当前研究对象受力</h3>
+          <div class="force-list">
+            <span v-for="item in resolvedForces" :key="item.name">
+              <i :style="{ background: item.color }"></i>
+              <span>{{ item.name }}<small>{{ item.note }}</small></span>
+            </span>
+          </div>
+          <p class="model-note">{{ result.assumption }}</p>
+        </div>
+        <div class="info-card">
+          <h3>{{ result.equationTitle }}</h3>
+          <p v-for="equation in result.equations" :key="equation" class="equation">{{ equation }}</p>
+          <p class="equation highlight">{{ result.conclusion }}</p>
+          <div class="result-grid">
+            <div v-for="item in result.cards" :key="item.label">
+              <small>{{ item.label }}</small>
+              <strong>{{ item.value }} <em>{{ item.unit }}</em></strong>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
   </div>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import * as THREE from 'three'
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { SCENES, SCENE_BY_ID, DEFAULT_PARAMS } from '../lab/scenes/index.js'
+import { createScene3D } from '../lab/render/scene3d.js'
+import { createFreeWorld } from '../lab/physics/freeWorld.js'
+import { CONTROLS, formatParamValue } from '../lab/controls.js'
 import { setPageMeta } from '../utils/seo'
 
-const G = 9.8
-const sceneHost = ref(null)
+const STEP = 1 / 60
+
+const host = ref(null)
 const sceneId = ref('incline')
 const playing = ref(true)
+const finished = ref(false)
+const speed = ref(1)
 const showForces = ref(true)
 const showTrail = ref(true)
-const elapsed = ref(0)
-const selectedObject = ref(null)
+const activePreset = ref('iso')
+const readings = shallowRef([])
+const timeLabel = ref('0.00')
+const records = ref([])
+const selectedLabel = ref('')
 
-const scenes = [
-  { id: 'free', icon: '🧰', title: '自由搭建', topic: '器材组合', description: '自由放置物块、小球、小车、弹簧和滑轮，并对当前选中物体施加水平外力。', controls: ['mass', 'friction', 'force'] },
-  { id: 'cart', icon: '🛒', title: '小车与水平面', topic: '牛顿第二定律', description: '小车在水平轨道上受外力和摩擦力作用，观察合力、加速度与质量的关系。', controls: ['mass', 'friction', 'force'] },
-  { id: 'incline', icon: '◢', title: '斜面滑块', topic: '受力分解', description: '物块由斜面高处沿下坡方向运动，显示重力、支持力、摩擦力和重力分力。', controls: ['mass', 'friction', 'angle'] },
-  { id: 'energy', icon: '↗', title: '机械能守恒', topic: '功与能', description: '小球沿光滑轨道由高处下滑，重力势能转化为动能。', controls: ['mass', 'height'] },
-  { id: 'fall', icon: '↓', title: '自由落体', topic: '匀变速直线运动', description: '忽略空气阻力，比较不同初始高度下的下落时间和速度。', controls: ['height', 'mass'] },
-  { id: 'projectile', icon: '⌒', title: '平抛与斜抛', topic: '运动合成', description: '把初速度分解为水平和竖直分量，观察抛体的二维轨迹。', controls: ['speed', 'launchAngle', 'height'] },
-  { id: 'spring', icon: '〰', title: '弹簧振子', topic: '胡克定律', description: '物块在水平弹簧作用下振动，观察质量、劲度系数和周期的关系。', controls: ['mass', 'springK', 'amplitude'] },
-  { id: 'pendulum', icon: '◔', title: '单摆', topic: '简谐振动', description: '在小角度近似下，摆长决定单摆的周期，摆球质量不影响周期。', controls: ['length', 'theta'] },
-  { id: 'pulley', icon: '◯', title: '滑轮连接体', topic: '轻绳与张力', description: '两个物体通过轻绳跨过理想滑轮连接，较重一侧下降、较轻一侧上升。', controls: ['m1', 'm2'] },
-  { id: 'collision', icon: '●●', title: '小车碰撞', topic: '动量守恒', description: '一维弹性碰撞，比较碰撞前后的动量和速度变化。', controls: ['m1', 'm2', 'speed'] },
-  { id: 'circular', icon: '↻', title: '圆周运动', topic: '向心力', description: '小球在水平圆轨道上运动，向心力改变速度方向而不改变速率。', controls: ['mass', 'radius', 'omega'] },
-  { id: 'conveyor', icon: '⇢', title: '传送带', topic: '摩擦与相对运动', description: '传送带通过摩擦带动小车，直至小车速度接近皮带速度。', controls: ['mass', 'friction', 'beltSpeed'] },
-  { id: 'board', icon: '▰', title: '滑块—木板', topic: '相对滑动', description: '滑块与木板间的摩擦力成对出现，二者加速度和相对位移不同。', controls: ['mass', 'friction', 'force'] }
+const params = reactive({ ...DEFAULT_PARAMS })
+
+// three.js 对象不放进响应式系统，避免 Proxy 拖慢渲染循环
+let s3d = null
+let world = null
+let handles = null
+let currentState = null
+let tau = 0
+let frameId = 0
+let lastTs = 0
+let lastShown = 0
+let trailAnchor = new THREE.Vector3(1e9, 0, 0)
+let freeCount = 0
+
+const raycaster = new THREE.Raycaster()
+const pointer = new THREE.Vector2()
+const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)
+const dragPoint = new THREE.Vector3()
+
+const viewPresets = [
+  { key: 'iso', label: '斜视' },
+  { key: 'front', label: '正视' },
+  { key: 'top', label: '俯视' },
+  { key: 'side', label: '侧视' }
 ]
-const controlsByKey = {
-  mass: { key: 'mass', label: '研究物体质量', min: 0.5, max: 10, step: 0.5, unit: ' kg' }, friction: { key: 'friction', label: '动摩擦因数', min: 0, max: 0.8, step: 0.01, unit: '' }, force: { key: 'force', label: '外力大小', min: 0, max: 40, step: 1, unit: ' N' }, angle: { key: 'angle', label: '斜面角度', min: 0, max: 55, step: 1, unit: '°' }, height: { key: 'height', label: '初始高度', min: 1, max: 8, step: 0.5, unit: ' m' }, speed: { key: 'speed', label: '初速度', min: 1, max: 20, step: 0.5, unit: ' m/s' }, launchAngle: { key: 'launchAngle', label: '抛射角度', min: 0, max: 80, step: 1, unit: '°' }, springK: { key: 'springK', label: '弹簧劲度系数', min: 5, max: 80, step: 1, unit: ' N/m' }, amplitude: { key: 'amplitude', label: '初始振幅', min: 0.3, max: 2, step: 0.1, unit: ' m' }, length: { key: 'length', label: '摆长', min: 0.8, max: 3.5, step: 0.1, unit: ' m' }, theta: { key: 'theta', label: '初始摆角', min: 5, max: 30, step: 1, unit: '°' }, m1: { key: 'm1', label: '左侧质量', min: 0.5, max: 8, step: 0.5, unit: ' kg' }, m2: { key: 'm2', label: '右侧质量', min: 0.5, max: 8, step: 0.5, unit: ' kg' }, radius: { key: 'radius', label: '圆周半径', min: 1, max: 3.5, step: 0.1, unit: ' m' }, omega: { key: 'omega', label: '角速度', min: 0.5, max: 4, step: 0.1, unit: ' rad/s' }, beltSpeed: { key: 'beltSpeed', label: '皮带速度', min: 0.5, max: 8, step: 0.5, unit: ' m/s' }
+
+const freeKinds = [
+  { id: 'block', label: '＋ 物块' },
+  { id: 'ball', label: '＋ 小球' },
+  { id: 'cart', label: '＋ 小车' },
+  { id: 'spring', label: '＋ 弹簧' },
+  { id: 'pulley', label: '＋ 滑轮' }
+]
+
+/** 每个场景「研究对象」在 handles 里的键，用于画受力箭头、轨迹与聚焦 */
+const ANCHOR_KEY = {
+  cart: 'cart', incline: 'block', energy: 'ball', fall: 'ball', projectile: 'ball',
+  spring: 'block', pendulum: 'ball', pulley: 'left', collision: 'first',
+  circular: 'ball', conveyor: 'cart', board: 'block'
 }
-const params = reactive({ mass: 2, friction: 0.2, force: 12, angle: 30, height: 4, speed: 8, launchAngle: 38, springK: 24, amplitude: 1.2, length: 2, theta: 20, m1: 2, m2: 4, radius: 2, omega: 1.5, beltSpeed: 4, direction: 0 })
-const currentScene = computed(() => scenes.find(item => item.id === sceneId.value))
-const controls = computed(() => currentScene.value.controls.map(key => controlsByKey[key]))
-const selectedLabel = computed(() => sceneId.value === 'free' ? (selectedObject.value?.userData.label || '未选中器材') : currentScene.value.title)
-const fmt = value => Number.isFinite(value) ? Number(value).toFixed(Math.abs(value) < 10 ? 2 : 1) : '—'
-const formatParam = control => control.key === 'friction' || ['amplitude', 'length', 'radius', 'omega'].includes(control.key) ? Number(params[control.key]).toFixed(2).replace(/\.00$/, '') : params[control.key]
-const force = (name, color, note) => ({ name, color, note })
-function result(summary, motion, equationTitle, equations, conclusion, cards, forces, assumption) { return { summary, motion, equationTitle, equations, conclusion, cards, forces, assumption } }
-const currentResult = computed(() => {
-  const p = params
-  if (sceneId.value === 'incline') { const r = p.angle * Math.PI / 180; const N = p.mass * G * Math.cos(r); const down = p.mass * G * Math.sin(r); const f = Math.min(p.friction * N, down); const net = Math.max(0, down - f); const a = net / p.mass; return result('物块放在向右升高的斜面上，运动方向为左下方。', a ? `物块沿斜面向左下加速，a = ${fmt(a)} m/s²。` : '静摩擦平衡了沿斜面的重力分力，物块保持静止。', '沿斜面方向', ['F合 = mg sinθ − f', 'f = μN = μmg cosθ', 'a = g(sinθ − μcosθ)'], `a = ${fmt(a)} m/s²`, [{ label: '沿斜面合力', value: fmt(net), unit: 'N' }, { label: '加速度', value: fmt(a), unit: 'm/s²' }, { label: '支持力', value: fmt(N), unit: 'N' }, { label: '摩擦力', value: fmt(f), unit: 'N' }], [force('重力 mg', 'red', '竖直向下'), force('支持力 N', 'blue', '垂直斜面向外'), force('摩擦力 f', 'green', '沿斜面向上')], '模型假设斜面固定、物块不离开斜面，忽略空气阻力。') }
-  if (sceneId.value === 'energy') { const energy = p.mass * G * p.height; const v = Math.sqrt(2 * G * p.height); return result('光滑轨道上只有重力做功，机械能守恒。', `高度 ${p.height} m 处的重力势能完全转化后，速度约 ${fmt(v)} m/s。`, '机械能守恒', ['Eₚ = mgh', 'Eₖ = ½mv²', 'mgh = ½mv²'], `v = √(2gh) = ${fmt(v)} m/s`, [{ label: '初始势能', value: fmt(energy), unit: 'J' }, { label: '底端动能', value: fmt(energy), unit: 'J' }, { label: '底端速度', value: fmt(v), unit: 'm/s' }, { label: '重力', value: fmt(p.mass * G), unit: 'N' }], [force('重力 mg', 'red', '竖直向下'), force('支持力 N', 'blue', '垂直轨道')], '轨道光滑，忽略空气阻力与滚动摩擦，支持力不做功。') }
-  if (sceneId.value === 'fall') { const v = Math.sqrt(2 * G * p.height); const t = Math.sqrt(2 * p.height / G); return result('只受重力作用。', `小球从 ${p.height} m 高处自由下落，落地速度约 ${fmt(v)} m/s。`, '竖直方向', ['F合 = mg', 'a = F合 / m = g', 'h = ½gt²'], `t落地 = ${fmt(t)} s`, [{ label: '重力', value: fmt(p.mass * G), unit: 'N' }, { label: '加速度', value: '9.80', unit: 'm/s²' }, { label: '落地时间', value: fmt(t), unit: 's' }, { label: '落地速度', value: fmt(v), unit: 'm/s' }], [force('重力 mg', 'red', '竖直向下')], '忽略空气阻力，重力加速度取 9.8 m/s²。') }
-  if (sceneId.value === 'projectile') { const r = p.launchAngle * Math.PI / 180; const vx = p.speed * Math.cos(r); const vy = p.speed * Math.sin(r); const flight = (vy + Math.sqrt(vy * vy + 2 * G * p.height)) / G; const range = vx * flight; return result('初速度分解为水平和竖直分量。', `抛体在水平方向匀速、竖直方向匀加速；预计射程 ${fmt(range)} m。`, '二维运动分解', ['x = v₀ cosθ · t', 'y = h + v₀ sinθ · t − ½gt²', 'aₓ = 0，aᵧ = −g'], `射程 = ${fmt(range)} m`, [{ label: '水平速度', value: fmt(vx), unit: 'm/s' }, { label: '竖直初速度', value: fmt(vy), unit: 'm/s' }, { label: '飞行时间', value: fmt(flight), unit: 's' }, { label: '预计射程', value: fmt(range), unit: 'm' }], [force('重力 mg', 'red', '竖直向下')], '忽略空气阻力，发射后只受重力。') }
-  if (sceneId.value === 'spring') { const w = Math.sqrt(p.springK / p.mass); const T = 2 * Math.PI / w; return result('弹簧的回复力始终指向平衡位置。', `物块做简谐振动，周期 ${fmt(T)} s。`, '弹簧振子', ['F弹 = −kx', 'a = −(k/m)x', 'T = 2π√(m/k)'], `T = ${fmt(T)} s`, [{ label: '角频率', value: fmt(w), unit: 'rad/s' }, { label: '振动周期', value: fmt(T), unit: 's' }, { label: '最大回复力', value: fmt(p.springK * p.amplitude), unit: 'N' }, { label: '最大振幅', value: fmt(p.amplitude), unit: 'm' }], [force('弹簧弹力', 'orange', '指向平衡位置'), force('支持力 N', 'blue', '竖直向上'), force('重力 mg', 'red', '竖直向下')], '水平面光滑，弹簧质量忽略，位移较小时满足简谐振动模型。') }
-  if (sceneId.value === 'pendulum') { const T = 2 * Math.PI * Math.sqrt(p.length / G); return result('绳的张力沿绳指向悬点，重力切向分力提供回复力。', `小角度摆动的周期约 ${fmt(T)} s。`, '单摆小角度模型', ['T = 2π√(L/g)', 'F切 = −mg sinθ', 'θ(t) ≈ θ₀cos(√(g/L)t)'], `T = ${fmt(T)} s`, [{ label: '摆长', value: fmt(p.length), unit: 'm' }, { label: '振动周期', value: fmt(T), unit: 's' }, { label: '初始摆角', value: p.theta, unit: '°' }, { label: '重力', value: fmt(p.mass * G), unit: 'N' }], [force('重力 mg', 'red', '竖直向下'), force('绳的拉力 T', 'blue', '沿绳指向悬点')], '采用小角度近似；摆球视为质点、绳不可伸长且质量忽略。') }
-  if (sceneId.value === 'pulley') { const a = G * Math.abs(p.m2 - p.m1) / (p.m1 + p.m2); const T = 2 * p.m1 * p.m2 * G / (p.m1 + p.m2); const dir = p.m2 >= p.m1 ? '右侧下降，左侧上升' : '左侧下降，右侧上升'; return result(`理想滑轮：${dir}。`, `系统加速度 ${fmt(a)} m/s²，绳上张力 ${fmt(T)} N。`, '连接体整体法', ['m₂g − m₁g = (m₁ + m₂)a', 'a = (m₂ − m₁)g / (m₁ + m₂)', 'T = 2m₁m₂g / (m₁ + m₂)'], `a = ${fmt(a)} m/s²`, [{ label: '系统加速度', value: fmt(a), unit: 'm/s²' }, { label: '绳子张力', value: fmt(T), unit: 'N' }, { label: '左侧重力', value: fmt(p.m1 * G), unit: 'N' }, { label: '右侧重力', value: fmt(p.m2 * G), unit: 'N' }], [force('重力 mg', 'red', '各自竖直向下'), force('绳子张力 T', 'blue', '各自竖直向上')], '轻绳不可伸长、滑轮光滑且质量忽略，两个物体加速度大小相等。') }
-  if (sceneId.value === 'collision') { const v1 = (p.m1 - p.m2) / (p.m1 + p.m2) * p.speed; const v2 = 2 * p.m1 / (p.m1 + p.m2) * p.speed; const mom = p.m1 * p.speed; return result('一维正碰；碰撞瞬间系统外力冲量忽略。', `弹性碰撞后，小车 1 速度 ${fmt(v1)} m/s，小车 2 速度 ${fmt(v2)} m/s。`, '一维弹性碰撞', ['m₁u₁ + m₂u₂ = m₁v₁ + m₂v₂', 'u₁ − u₂ = −(v₁ − v₂)', 'u₂ = 0'], `p总 = ${fmt(mom)} kg·m/s`, [{ label: '碰前总动量', value: fmt(mom), unit: 'kg·m/s' }, { label: '车1碰后速度', value: fmt(v1), unit: 'm/s' }, { label: '车2碰后速度', value: fmt(v2), unit: 'm/s' }, { label: '机械能', value: '守恒', unit: '' }], [force('碰撞力', 'orange', '相互作用力等大反向'), force('支持力 N', 'blue', '竖直向上'), force('重力 mg', 'red', '竖直向下')], '水平轨道光滑，采用完全弹性碰撞模型。') }
-  if (sceneId.value === 'circular') { const v = p.omega * p.radius; const fc = p.mass * p.omega * p.omega * p.radius; return result('向心力只改变速度方向，始终指向圆心。', `小球以 ${fmt(p.omega)} rad/s 的角速度绕圆心转动。`, '匀速圆周运动', ['v = ωr', 'aₙ = ω²r', 'Fₙ = mω²r'], `Fₙ = ${fmt(fc)} N`, [{ label: '线速度', value: fmt(v), unit: 'm/s' }, { label: '向心加速度', value: fmt(p.omega * p.omega * p.radius), unit: 'm/s²' }, { label: '向心力', value: fmt(fc), unit: 'N' }, { label: '周期', value: fmt(2 * Math.PI / p.omega), unit: 's' }], [force('向心力 Fₙ', 'blue', '始终指向圆心'), force('重力 mg', 'red', '竖直向下'), force('支持力 N', 'green', '竖直向上')], '小球速率恒定，轨道或绳的约束提供水平向心力。') }
-  if (sceneId.value === 'conveyor') { const f = p.friction * p.mass * G; const a = f / p.mass; return result('皮带相对小车向右运动，摩擦力带动小车加速。', `小车向右加速，直至速度接近传送带 ${p.beltSpeed} m/s。`, '传送带模型', ['f = μN = μmg', 'a = f / m = μg', 'v车 → v带'], `a = ${fmt(a)} m/s²`, [{ label: '摩擦力', value: fmt(f), unit: 'N' }, { label: '加速度', value: fmt(a), unit: 'm/s²' }, { label: '皮带速度', value: fmt(p.beltSpeed), unit: 'm/s' }, { label: '支持力', value: fmt(p.mass * G), unit: 'N' }], [force('摩擦力 f', 'green', '随皮带向右'), force('支持力 N', 'blue', '竖直向上'), force('重力 mg', 'red', '竖直向下')], '传送带速度恒定，小车与皮带之间存在滑动摩擦。') }
-  const N = p.mass * G; const f = Math.min(p.friction * N, p.force); const net = Math.max(0, p.force - f); const a = net / p.mass; const board = sceneId.value === 'board'; return result(board ? '滑块受到木板的摩擦力，木板受到大小相等方向相反的摩擦力。' : '当前选中器材在水平面上受到可调外力。', a ? `研究对象沿外力方向加速，a = ${fmt(a)} m/s²。` : '外力不足以克服最大静摩擦，研究对象保持静止。', board ? '滑块—木板模型' : '水平面牛顿第二定律', ['N = mg', 'f = μN', 'F合 = F外 − f = ma'], `a = ${fmt(a)} m/s²`, [{ label: '水平合力', value: fmt(net), unit: 'N' }, { label: '加速度', value: fmt(a), unit: 'm/s²' }, { label: '支持力', value: fmt(N), unit: 'N' }, { label: '摩擦力', value: fmt(f), unit: 'N' }], [force('外力 F', 'orange', '沿施力方向'), force('摩擦力 f', 'green', '阻碍相对运动'), force('支持力 N', 'blue', '竖直向上'), force('重力 mg', 'red', '竖直向下')], board ? '木板质量在当前动画中取固定值，展示相对滑动趋势。' : '水平面模型中，物体不离开支持面，忽略空气阻力。')
+
+/** 自由搭建没有固定公式，给一份说明型结论，避免右侧与下方出现空白 */
+const FREE_RESULT = {
+  summary: '自由搭建：器材受真实重力，会落地、堆叠、碰撞。',
+  motion: '拖动器材摆位，松手后恢复动力学；选中器材后可用「水平外力」推动它。',
+  equationTitle: '自由搭建',
+  equations: ['拖动 = 运动学跟随（不受力）', '松手 = 恢复动力学（受重力与碰撞）', '选中 + 外力 = 牛顿第二定律'],
+  conclusion: '物块 2 kg · 小球 1 kg · 小车 4 kg',
+  cards: [],
+  forces: [],
+  assumption: '使用 cannon-es 刚体引擎：重力 9.8 m/s²、接触摩擦与弹性碰撞；弹簧、滑轮在自由模式中是静态摆件。'
+}
+
+const scene = computed(() => SCENE_BY_ID[sceneId.value])
+const isFree = computed(() => sceneId.value === 'free')
+const controls = computed(() => scene.value.params.map(key => CONTROLS[key]))
+
+const result = computed(() => {
+  const current = scene.value
+  if (!current.model) return FREE_RESULT
+  return current.model.compute(params)
 })
 
-let renderer, scene, camera, controls3d, root, forceLayer, frameId, lastFrame = 0
-let dynamic = null, trailLine = null, springLine = null, pulleyRope = null, dragged = null
-let manualObjects = []
-const nodes = {}
-const raycaster = new THREE.Raycaster(), pointer = new THREE.Vector2(), dragPoint = new THREE.Vector3(), freeVelocity = new THREE.Vector3(), trailPoints = []
-const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.4)
-const material = (color, roughness = 0.6) => new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.02 })
-function addMesh(geometry, color, label) { const item = new THREE.Mesh(geometry, material(color)); item.castShadow = true; item.receiveShadow = true; item.userData.label = label; root.add(item); return item }
-function addLine(points, color = 0x3c6c63) { const item = new THREE.Line(new THREE.BufferGeometry().setFromPoints(points), new THREE.LineBasicMaterial({ color })); root.add(item); return item }
-function disposeGroup(group) { while (group.children.length) { const item = group.children.pop(); item.geometry?.dispose?.(); item.material?.dispose?.() } }
-function clearScene() { disposeGroup(root); disposeGroup(forceLayer); dynamic = null; trailLine = null; springLine = null; pulleyRope = null; manualObjects = []; selectedObject.value = null; trailPoints.length = 0; Object.keys(nodes).forEach(key => delete nodes[key]) }
-function addGround() { const ground = addMesh(new THREE.PlaneGeometry(18, 14), '#eff4f1', '地面'); ground.rotation.x = -Math.PI / 2; root.add(new THREE.GridHelper(14, 14, 0xc6d4cd, 0xe2e9e5)) }
-function addTrack(y = 0.22, length = 7) { const track = addMesh(new THREE.BoxGeometry(length, 0.14, 1.2), '#b5c7bf', '轨道'); track.position.y = y }
-function createBlock(color = '#0f766e', label = '物块') { return addMesh(new THREE.BoxGeometry(0.82, 0.62, 0.7), color, label) }
-function createBall(color = '#df8d57', label = '小球') { return addMesh(new THREE.SphereGeometry(0.34, 28, 18), color, label) }
-function createCart(color = '#317b96', label = '小车') { const car = new THREE.Group(); car.userData.label = label; const base = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.32, 0.75), material(color)); base.castShadow = true; car.add(base); [-0.36, 0.36].forEach(x => { const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.12, 20), material('#32443f')); wheel.rotation.z = Math.PI / 2; wheel.position.set(x, -0.23, 0); car.add(wheel) }); root.add(car); return car }
-function createPulley(label = '滑轮') { const item = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.07, 12, 32), material('#d0954b')); item.userData.label = label; item.castShadow = true; root.add(item); return item }
-function updateLine(item, points) { item.geometry.dispose(); item.geometry = new THREE.BufferGeometry().setFromPoints(points) }
-function buildScene() {
-  if (!root) return; clearScene(); addGround(); const p = params
-  if (sceneId.value === 'free') return
-  if (sceneId.value === 'cart') { addTrack(); dynamic = createCart('#317b96', '小车') }
-  if (sceneId.value === 'incline') { const slope = addMesh(new THREE.BoxGeometry(6.5, 0.16, 2), '#b9cbc3', '斜面'); slope.rotation.z = p.angle * Math.PI / 180; slope.position.y = 0.9; dynamic = createBlock('#0f766e', '斜面物块') }
-  if (sceneId.value === 'energy') { const rise = p.height * 0.45; const run = 6; const slope = addMesh(new THREE.BoxGeometry(Math.hypot(run, rise), 0.16, 1.5), '#b9cbc3', '光滑轨道'); slope.rotation.z = Math.atan2(rise, run); slope.position.set(0, 0.35 + rise / 2, 0); dynamic = createBall('#df8d57', '轨道小球') }
-  if (sceneId.value === 'fall') { const post = addMesh(new THREE.BoxGeometry(0.12, 6.6, 0.12), '#94aaa1', '刻度杆'); post.position.set(-1.2, 3.3, 0); dynamic = createBall('#df654f', '落体') }
-  if (sceneId.value === 'projectile') { const launcher = addMesh(new THREE.CylinderGeometry(0.22, 0.22, 1.2, 18), '#476b64', '发射器'); launcher.rotation.z = -Math.PI / 2 + p.launchAngle * Math.PI / 180; launcher.position.set(-3.2, 0.65, 0); dynamic = createBall('#df8d57', '抛体') }
-  if (sceneId.value === 'spring') { const wall = addMesh(new THREE.BoxGeometry(0.18, 2.3, 1.2), '#91aaa0', '固定墙'); wall.position.set(-3.15, 1.15, 0); addTrack(); dynamic = createBlock('#0f766e', '弹簧物块'); springLine = addLine([], 0xdf8d57) }
-  if (sceneId.value === 'pendulum') { const stand = addMesh(new THREE.BoxGeometry(0.18, 4, 0.18), '#91aaa0', '摆架'); stand.position.set(0, 2, 0); const beam = addMesh(new THREE.BoxGeometry(2.4, 0.16, 0.16), '#91aaa0', '横梁'); beam.position.set(0.95, 3.8, 0); dynamic = createBall('#df8d57', '摆球'); springLine = addLine([], 0x39665e) }
-  if (sceneId.value === 'pulley') { const support = addMesh(new THREE.BoxGeometry(0.16, 4.7, 0.18), '#91aaa0', '滑轮支架'); support.position.set(0, 2.35, 0); createPulley('理想滑轮').position.set(0, 4.1, 0); nodes.left = createBlock('#317b96', '左侧物块'); nodes.right = createBlock('#df8d57', '右侧物块'); pulleyRope = addLine([], 0x465a55) }
-  if (sceneId.value === 'collision') { addTrack(); nodes.first = createCart('#317b96', '小车 1'); nodes.second = createCart('#df8d57', '小车 2') }
-  if (sceneId.value === 'circular') { const ring = new THREE.Mesh(new THREE.TorusGeometry(p.radius, 0.07, 10, 64), material('#b7c8c1')); ring.rotation.x = Math.PI / 2; ring.position.y = 0.13; root.add(ring); dynamic = createBall('#df8d57', '圆周小球') }
-  if (sceneId.value === 'conveyor') { const belt = addMesh(new THREE.BoxGeometry(7, 0.18, 1.4), '#526963', '传送带'); belt.position.y = 0.28; [-3.1, 3.1].forEach(x => { const roller = new THREE.Mesh(new THREE.CylinderGeometry(0.23, 0.23, 1.55, 24), material('#344842')); roller.rotation.x = Math.PI / 2; roller.position.set(x, 0.25, 0); root.add(roller) }); dynamic = createCart('#df8d57', '传送带小车') }
-  if (sceneId.value === 'board') { nodes.board = addMesh(new THREE.BoxGeometry(5.6, 0.22, 1.2), '#a9bab2', '木板'); nodes.board.position.set(0, 0.35, 0); dynamic = createBlock('#0f766e', '滑块') }
-  resetPositions()
+/** 受力可能是静态数组，也可能是 (params, state) => 数组（弹簧弹力方向随位移变） */
+const resolvedForces = computed(() => {
+  if (isFree.value) {
+    const theta = (params.direction * Math.PI) / 180
+    return [
+      { name: '外力 F', color: '#df8d57', note: '沿施力方向，作用在选中器材上', dir: [Math.sin(theta), 0, Math.cos(theta)], length: Math.min(1.2, 0.3 + params.force / 30) },
+      { name: '重力 mg', color: '#df654f', note: '竖直向下', dir: [0, -1, 0], length: 0.8 }
+    ]
+  }
+  const raw = result.value.forces
+  const list = typeof raw === 'function' ? raw(params, currentState) : raw || []
+  return list
+})
+
+const statusText = computed(() => {
+  if (isFree.value) return playing.value ? '物理运行中' : '已暂停'
+  if (finished.value) return '已到达终点'
+  return playing.value ? '模拟运行中' : '实验已暂停'
+})
+
+const playLabel = computed(() => {
+  if (finished.value) return '↻ 重播'
+  return playing.value ? 'Ⅱ 暂停' : '▶ 播放'
+})
+
+const recordColumns = computed(() => {
+  const row = records.value[0]
+  return row ? Object.keys(row.map) : []
+})
+
+/* ------------------------------------------------------------------ 场景装载 */
+
+function loadScene(id) {
+  const next = SCENE_BY_ID[id]
+  if (!next || !s3d) return
+  sceneId.value = id
+  s3d.beginScene()
+  world?.clear()
+  world = null
+  handles = null
+  freeCount = 0
+  selectedLabel.value = ''
+
+  if (id === 'free') world = createFreeWorld()
+  handles = next.mount(s3d.kit, params)
+  next.refresh?.(handles, params)
+
+  resetClock()
+  s3d.applyPreset('iso')
+  activePreset.value = 'iso'
+  if (next.model) applyState(0)
+  else readings.value = []
 }
-function resetPositions() { elapsed.value = 0; freeVelocity.set(0, 0, 0); trailPoints.length = 0; if (!dynamic && sceneId.value !== 'free') return; if (sceneId.value === 'cart') dynamic.position.set(-3, 0.58, 0); if (sceneId.value === 'incline') { const r = params.angle * Math.PI / 180; const x = 2; dynamic.position.set(x, 0.9 + x * Math.sin(r) + 0.36, 0) } if (sceneId.value === 'energy') dynamic.position.set(3, 0.35 + params.height * 0.45 + 0.4, 0); if (sceneId.value === 'fall') dynamic.position.set(0, params.height, 0); if (sceneId.value === 'projectile') dynamic.position.set(-3, params.height, 0); if (sceneId.value === 'spring') dynamic.position.set(params.amplitude, 0.62, 0); if (sceneId.value === 'pendulum') dynamic.position.set(params.length * Math.sin(params.theta * Math.PI / 180), 3.8 - params.length * Math.cos(params.theta * Math.PI / 180), 0); if (sceneId.value === 'pulley' && nodes.left && nodes.right) { nodes.left.position.set(-0.72, 2.8, 0); nodes.right.position.set(0.72, 1.8, 0) } if (sceneId.value === 'collision' && nodes.first && nodes.second) { nodes.first.position.set(-3, 0.58, 0); nodes.second.position.set(1, 0.58, 0) } if (sceneId.value === 'circular') dynamic.position.set(params.radius, 0.45, 0); if (sceneId.value === 'conveyor') dynamic.position.set(-3, 0.74, 0); if (sceneId.value === 'board' && nodes.board) { nodes.board.position.set(0, 0.35, 0); dynamic.position.set(-1.7, 0.77, 0) } }
-function chooseScene(id) { playing.value = false; sceneId.value = id; buildScene(); playing.value = true }
-function togglePlay() { playing.value = !playing.value }
-function resetSimulation() { playing.value = false; resetPositions(); drawForces() }
-function resetForParameter() { resetPositions(); if (['incline', 'energy', 'circular'].includes(sceneId.value)) buildScene() }
-function addManual(kind) { if (sceneId.value !== 'free') return; let item; if (kind === 'block') item = createBlock('#0f766e', '自由物块'); if (kind === 'ball') item = createBall('#df8d57', '自由小球'); if (kind === 'cart') item = createCart('#317b96', '自由小车'); if (kind === 'spring') { item = addLine([new THREE.Vector3(-0.7, 0.3, 0), new THREE.Vector3(0.7, 0.3, 0)], 0xdf8d57); item.userData.label = '弹簧' } if (kind === 'pulley') item = createPulley('自由滑轮'); item.position.set((manualObjects.length % 4 - 1.5) * 1.2, kind === 'pulley' ? 1.5 : 0.5, Math.floor(manualObjects.length / 4) * 0.9 - 0.5); manualObjects.push(item); selectedObject.value = item; freeVelocity.set(0, 0, 0); playing.value = false }
-function pointerPosition(event) { const rect = renderer.domElement.getBoundingClientRect(); pointer.set((event.clientX - rect.left) / rect.width * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1); raycaster.setFromCamera(pointer, camera) }
-function onPointerDown(event) { if (sceneId.value !== 'free') return; pointerPosition(event); const hits = raycaster.intersectObjects(manualObjects, true); if (!hits.length) return; dragged = hits[0].object; while (dragged.parent?.type === 'Group' && !manualObjects.includes(dragged)) dragged = dragged.parent; selectedObject.value = dragged; controls3d.enabled = false; renderer.domElement.setPointerCapture(event.pointerId) }
-function onPointerMove(event) { if (!dragged) return; pointerPosition(event); if (raycaster.ray.intersectPlane(dragPlane, dragPoint)) { dragged.position.x = dragPoint.x; dragged.position.z = dragPoint.z; if (dragged.type !== 'Line') dragged.position.y = dragged.userData.label?.includes('滑轮') ? 1.5 : 0.5 } }
-function onPointerUp() { dragged = null; if (controls3d) controls3d.enabled = true }
-function updatePreset(t) {
-  const p = params; const r = currentResult.value
-  if (sceneId.value === 'cart') { const d = Math.min(6, 0.5 * Number(r.cards[1].value) * t * t); dynamic.position.x = -3 + d }
-  if (sceneId.value === 'incline') { const rad = p.angle * Math.PI / 180; const d = Math.min(3.8, 0.5 * Number(r.cards[1].value) * t * t); const x = 2 - d * Math.cos(rad); dynamic.position.set(x, 0.9 + x * Math.sin(rad) + 0.36, 0); dynamic.rotation.z = rad }
-  if (sceneId.value === 'energy') { const scale = 0.45; const rise = p.height * scale; const run = 6; const visualAngle = Math.atan2(rise, run); const physicalLength = Math.hypot(run / scale, p.height); const physicalDistance = Math.min(physicalLength, 0.5 * G * Math.sin(visualAngle) * t * t); const visualDistance = physicalDistance * scale; const x = 3 - visualDistance * Math.cos(visualAngle); dynamic.position.set(x, 0.35 + (x + 3) * Math.tan(visualAngle) + 0.4, 0) }
-  if (sceneId.value === 'fall') dynamic.position.y = Math.max(0.35, p.height - 0.5 * G * t * t)
-  if (sceneId.value === 'projectile') { const a = p.launchAngle * Math.PI / 180; dynamic.position.set(-3 + p.speed * Math.cos(a) * t, Math.max(0.33, p.height + p.speed * Math.sin(a) * t - 0.5 * G * t * t), 0) }
-  if (sceneId.value === 'spring') { const w = Math.sqrt(p.springK / p.mass); dynamic.position.set(p.amplitude * Math.cos(w * t), 0.62, 0); const pts = []; for (let i = 0; i <= 28; i++) { const q = i / 28; pts.push(new THREE.Vector3(-3.05 + (dynamic.position.x + 2.63) * q, 0.62 + (i === 0 || i === 28 ? 0 : Math.sin(q * Math.PI * 11) * 0.14), 0)) } updateLine(springLine, pts) }
-  if (sceneId.value === 'pendulum') { const angle = p.theta * Math.PI / 180 * Math.cos(Math.sqrt(G / p.length) * t); dynamic.position.set(p.length * Math.sin(angle), 3.8 - p.length * Math.cos(angle), 0); updateLine(springLine, [new THREE.Vector3(0, 3.8, 0), dynamic.position.clone()]) }
-  if (sceneId.value === 'pulley' && nodes.left && nodes.right && pulleyRope) { const a = G * (p.m2 - p.m1) / (p.m1 + p.m2); const d = Math.max(-1.4, Math.min(1.4, 0.5 * a * t * t)); nodes.left.position.y = 2.8 + d; nodes.right.position.y = 1.8 - d; updateLine(pulleyRope, [new THREE.Vector3(-0.72, nodes.left.position.y + 0.31, 0), new THREE.Vector3(-0.45, 4.1, 0), new THREE.Vector3(0.45, 4.1, 0), new THREE.Vector3(0.72, nodes.right.position.y + 0.31, 0)]) }
-  if (sceneId.value === 'collision' && nodes.first && nodes.second) { const hit = 1.05; const v1 = (p.m1 - p.m2) / (p.m1 + p.m2) * p.speed; const v2 = 2 * p.m1 / (p.m1 + p.m2) * p.speed; nodes.first.position.x = t < hit ? -3 + p.speed * t : -3 + p.speed * hit + v1 * (t - hit); nodes.second.position.x = t < hit ? 1 : 1 + v2 * (t - hit) }
-  if (sceneId.value === 'circular') { const a = p.omega * t; dynamic.position.set(p.radius * Math.cos(a), 0.45, p.radius * Math.sin(a)) }
-  if (sceneId.value === 'conveyor') { const a = p.friction * G; dynamic.position.x = -3 + Math.min(5.6, 0.5 * a * t * t) }
-  if (sceneId.value === 'board' && nodes.board) { const a = Number(r.cards[1].value); dynamic.position.x = -1.7 + Math.min(3.8, 0.5 * a * t * t); nodes.board.position.x = -0.12 * Math.min(3.8, 0.5 * a * t * t) }
-  if (sceneId.value === 'free' && selectedObject.value) { const threshold = p.friction * p.mass * G; const net = Math.max(0, p.force - threshold); const a = net / p.mass; const dir = p.direction * Math.PI / 180; freeVelocity.x += Math.sin(dir) * a * 0.016; freeVelocity.z += Math.cos(dir) * a * 0.016; selectedObject.value.position.x += freeVelocity.x * 0.016; selectedObject.value.position.z += freeVelocity.z * 0.016 }
+
+function resetClock() {
+  tau = 0
+  finished.value = false
+  lastShown = -1
+  s3d.clearTrail()
+  trailAnchor.set(1e9, 0, 0)
+  timeLabel.value = '0.00'
 }
-function clearForces() { disposeGroup(forceLayer) }
-function addArrow(origin, direction, length, color) { forceLayer.add(new THREE.ArrowHelper(direction.clone().normalize(), origin, length, color, 0.14, 0.08)) }
-function drawForces() { if (!forceLayer || !showForces.value) { clearForces(); return } clearForces(); const origin = dynamic?.position?.clone() || selectedObject.value?.position?.clone(); if (!origin) return; addArrow(origin, new THREE.Vector3(0, -1, 0), 0.85, 0xdf654f); if (['incline', 'energy'].includes(sceneId.value)) { const a = sceneId.value === 'energy' ? Math.atan2(params.height * 0.45, 6) : params.angle * Math.PI / 180; addArrow(origin, new THREE.Vector3(-Math.sin(a), Math.cos(a), 0), 0.7, 0x4387c8); if (sceneId.value === 'incline') addArrow(origin, new THREE.Vector3(Math.cos(a), Math.sin(a), 0), 0.5, 0x39a27d) } else if (sceneId.value !== 'projectile' && sceneId.value !== 'fall') { addArrow(origin, new THREE.Vector3(0, 1, 0), 0.7, 0x4387c8); if (['cart', 'board'].includes(sceneId.value)) addArrow(origin, new THREE.Vector3(1, 0, 0), 0.8, 0xdf8d57); if (sceneId.value === 'free') { const a = params.direction * Math.PI / 180; addArrow(origin, new THREE.Vector3(Math.sin(a), 0, Math.cos(a)), 0.8, 0xdf8d57) } } }
-function updateTrail() { if (!showTrail.value || !dynamic) return; if (!trailPoints.length || trailPoints.at(-1).distanceTo(dynamic.position) > 0.09) trailPoints.push(dynamic.position.clone()); if (trailPoints.length > 80) trailPoints.shift(); if (!trailLine) { trailLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x79b8ac })); root.add(trailLine) } updateLine(trailLine, trailPoints) }
-function resize() { if (!renderer || !sceneHost.value) return; const { clientWidth: width, clientHeight: height } = sceneHost.value; renderer.setSize(width, height, false); camera.aspect = width / height; camera.updateProjectionMatrix() }
-function animate(now = 0) { frameId = requestAnimationFrame(animate); const dt = Math.min(0.05, (now - lastFrame) / 1000 || 0); lastFrame = now; if (playing.value) { elapsed.value += dt; if (elapsed.value > 7.5) resetPositions(); updatePreset(elapsed.value); updateTrail() } drawForces(); controls3d?.update(); renderer?.render(scene, camera) }
-watch(showForces, drawForces)
-watch(showTrail, enabled => { if (!enabled && trailLine) { root.remove(trailLine); trailLine = null; trailPoints.length = 0 } })
-onMounted(() => { setPageMeta({ title: '高中力学实验室', description: '交互式高中物理力学场景库：受力分析、公式推导与实时运动模拟。', url: window.location.origin + '/mechanics' }); scene = new THREE.Scene(); scene.background = new THREE.Color('#eef4f1'); camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100); camera.position.set(7.4, 5.7, 10.2); renderer = new THREE.WebGLRenderer({ antialias: true }); renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; sceneHost.value.appendChild(renderer.domElement); controls3d = new OrbitControls(camera, renderer.domElement); controls3d.enableDamping = true; controls3d.target.set(0, 1.3, 0); controls3d.minDistance = 5; controls3d.maxDistance = 18; scene.add(new THREE.HemisphereLight(0xffffff, 0x9aafa5, 2.2)); const light = new THREE.DirectionalLight(0xffffff, 2.1); light.position.set(-4, 8, 6); light.castShadow = true; scene.add(light); root = new THREE.Group(); forceLayer = new THREE.Group(); scene.add(root, forceLayer); resize(); buildScene(); window.addEventListener('resize', resize); renderer.domElement.addEventListener('pointerdown', onPointerDown); renderer.domElement.addEventListener('pointermove', onPointerMove); renderer.domElement.addEventListener('pointerup', onPointerUp); renderer.domElement.addEventListener('pointercancel', onPointerUp); animate() })
-onBeforeUnmount(() => { cancelAnimationFrame(frameId); window.removeEventListener('resize', resize); renderer?.domElement.removeEventListener('pointerdown', onPointerDown); renderer?.domElement.removeEventListener('pointermove', onPointerMove); renderer?.domElement.removeEventListener('pointerup', onPointerUp); renderer?.domElement.removeEventListener('pointercancel', onPointerUp); controls3d?.dispose(); renderer?.dispose(); renderer?.domElement.remove() })
+
+function applyState(time) {
+  const current = scene.value
+  if (!current.model || !handles) return
+  currentState = current.model.state(params, time)
+  current.update(handles, params, time, currentState)
+  readings.value = current.model.readouts(params, currentState)
+}
+
+/* ------------------------------------------------------------------ 播放控制 */
+
+function togglePlay() {
+  if (finished.value) {
+    resetClock()
+    playing.value = true
+    applyState(0)
+    return
+  }
+  playing.value = !playing.value
+}
+
+function stepOnce() {
+  if (isFree.value || !scene.value.model) return
+  playing.value = false
+  const duration = scene.value.model.duration(params)
+  tau = Math.min(duration, tau + STEP)
+  finished.value = tau >= duration
+  applyState(tau)
+  timeLabel.value = tau.toFixed(2)
+}
+
+function resetSim() {
+  resetClock()
+  if (isFree.value) {
+    world?.reset()
+    playing.value = true
+    return
+  }
+  applyState(0)
+  playing.value = true
+}
+
+function setPreset(key) {
+  activePreset.value = key
+  s3d?.applyPreset(key)
+}
+
+function anchorObject() {
+  if (isFree.value) return world?.selected?.mesh || null
+  const key = ANCHOR_KEY[sceneId.value]
+  return key ? handles?.[key] || null : null
+}
+
+function focusAnchor() {
+  const anchor = anchorObject()
+  if (anchor) s3d?.focusOn(anchor.position.clone())
+}
+
+/* ------------------------------------------------------------ 自由搭建操作 */
+
+function addFree(kind) {
+  if (!isFree.value || !world) return
+  const slot = freeCount++
+  const x = ((slot % 4) - 1.5) * 1.7
+  const z = (Math.floor(slot / 4) % 3 - 1) * 1.6
+  let mesh
+  if (kind === 'block') mesh = s3d.kit.block('#0f766e', '自由物块')
+  else if (kind === 'ball') mesh = s3d.kit.ball('#df8d57', '自由小球')
+  else if (kind === 'cart') mesh = s3d.kit.cart('#317b96', '自由小车')
+  else if (kind === 'pulley') mesh = s3d.kit.torus(0.45, 0.07, '#d0954b', '自由滑轮')
+  else if (kind === 'spring') mesh = s3d.kit.line([new THREE.Vector3(-0.7, 0, 0), new THREE.Vector3(0.7, 0, 0)], '#df8d57')
+  if (!mesh) return
+  const handle = world.add(mesh, kind, { x, y: kind === 'pulley' ? 1.6 : kind === 'ball' ? 1.2 : 1.1, z })
+  world.select(handle)
+  selectedLabel.value = mesh.userData.label || '器材'
+  if (!playing.value) playing.value = true
+}
+
+function undoFree() {
+  world?.removeLast()
+}
+
+function clearFree() {
+  world?.clear()
+  freeCount = 0
+  selectedLabel.value = ''
+}
+
+/* ------------------------------------------------------------------ 数据记录 */
+
+function record() {
+  if (!readings.value.length) return
+  const map = {}
+  for (const row of readings.value) map[row.label] = `${row.value}${row.unit}`
+  records.value.push({ t: timeLabel.value, map })
+  if (records.value.length > 20) records.value.shift()
+}
+
+function clearRecords() {
+  records.value = []
+}
+
+function exportCsv() {
+  if (!records.value.length) return
+  const columns = recordColumns.value
+  const lines = [['t/s', ...columns].join(',')]
+  for (const row of records.value) {
+    lines.push([row.t, ...columns.map(name => `"${row.map[name] ?? ''}"`)].join(','))
+  }
+  const blob = new Blob([`\ufeff${lines.join('\n')}`], { type: 'text/csv;charset=utf-8' })
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(blob)
+  link.download = `力学实验-${scene.value.title}.csv`
+  link.click()
+  URL.revokeObjectURL(link.href)
+}
+
+/* ------------------------------------------------------------------ 渲染循环 */
+
+function advance(dt) {
+  const current = scene.value
+
+  if (isFree.value) {
+    if (!world) return
+    if (playing.value) {
+      world.step(Math.min(dt, 0.05) * speed.value)
+      world.sync()
+      const selected = world.selected
+      if (selected && params.force > 0 && selected.body.mass > 0) {
+        world.applyForce(params.direction, params.force)
+      }
+    }
+    return
+  }
+
+  if (!current.model) return
+  const duration = current.model.duration(params)
+  if (playing.value && !finished.value) {
+    tau += dt * speed.value
+    if (tau >= duration) {
+      tau = duration
+      finished.value = true
+      playing.value = false
+    }
+    applyState(tau)
+  }
+
+  if (tau - lastShown > 0.06 || lastShown < 0) {
+    lastShown = tau
+    timeLabel.value = tau.toFixed(2)
+  }
+}
+
+function renderFrame() {
+  if (!s3d) return
+  const current = scene.value
+  const anchor = anchorObject()
+
+  if (showForces.value) s3d.drawForces(resolvedForces.value, anchor?.position)
+  else s3d.clearForces()
+
+  // 轨迹只对解析场景有意义；自由搭建有真实物理，轨迹会糊成一团
+  if (showTrail.value && !isFree.value && anchor) {
+    if (trailAnchor.distanceTo(anchor.position) > 0.05) {
+      s3d.pushTrail(anchor.position)
+      trailAnchor.copy(anchor.position)
+    }
+  }
+
+  s3d.tickCamera()
+  s3d.render()
+}
+
+function tick(timestamp) {
+  frameId = requestAnimationFrame(tick)
+  const dt = Math.min(0.05, (timestamp - lastTs) / 1000 || 0)
+  lastTs = timestamp
+  advance(dt)
+  renderFrame()
+}
+
+/* ------------------------------------------------------------------ 拖拽交互 */
+
+function toPointer(event) {
+  const rect = s3d.renderer.domElement.getBoundingClientRect()
+  pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1)
+  raycaster.setFromCamera(pointer, s3d.camera)
+}
+
+function onPointerDown(event) {
+  if (!isFree.value || !world) return
+  toPointer(event)
+  const meshes = world.handles.map(item => item.mesh).filter(Boolean)
+  const hits = raycaster.intersectObjects(meshes, true)
+  if (!hits.length) return
+  const handle = world.findByObject(hits[0].object)
+  if (!handle) return
+  world.beginDrag(handle)
+  selectedLabel.value = handle.mesh.userData.label || '器材'
+  dragPlane.constant = -handle.body.position.y
+  s3d.controls.enabled = false
+  s3d.renderer.domElement.setPointerCapture(event.pointerId)
+}
+
+function onPointerMove(event) {
+  if (!world?.dragging) return
+  toPointer(event)
+  if (raycaster.ray.intersectPlane(dragPlane, dragPoint)) world.dragTo(dragPoint)
+}
+
+function onPointerUp() {
+  if (!world) return
+  world.endDrag()
+  if (s3d) s3d.controls.enabled = true
+}
+
+/* ------------------------------------------------------------------ 生命周期 */
+
+const onResize = () => s3d?.resize()
+
+onMounted(() => {
+  setPageMeta({
+    title: '高中力学实验室',
+    description: '交互式高中物理力学场景库：受力分析、公式推导与实时运动模拟，自由搭建支持真实刚体碰撞。',
+    url: `${window.location.origin}/mechanics`
+  })
+  s3d = createScene3D(host.value)
+  loadScene(sceneId.value)
+  const canvas = s3d.renderer.domElement
+  canvas.addEventListener('pointerdown', onPointerDown)
+  canvas.addEventListener('pointermove', onPointerMove)
+  canvas.addEventListener('pointerup', onPointerUp)
+  canvas.addEventListener('pointercancel', onPointerUp)
+  window.addEventListener('resize', onResize)
+  frameId = requestAnimationFrame(tick)
+})
+
+onBeforeUnmount(() => {
+  cancelAnimationFrame(frameId)
+  window.removeEventListener('resize', onResize)
+  const canvas = s3d?.renderer.domElement
+  if (canvas) {
+    canvas.removeEventListener('pointerdown', onPointerDown)
+    canvas.removeEventListener('pointermove', onPointerMove)
+    canvas.removeEventListener('pointerup', onPointerUp)
+    canvas.removeEventListener('pointercancel', onPointerUp)
+  }
+  world?.clear()
+  world = null
+  s3d?.dispose()
+  s3d = null
+})
+
+// 参数一变就回到初态重新推演：调角度/质量时看到的是「从初始条件出发」的过程
+watch(
+  params,
+  () => {
+    const current = scene.value
+    if (!current.model || !handles) return
+    current.refresh?.(handles, params)
+    resetClock()
+    applyState(0)
+  },
+  { deep: true }
+)
 </script>
 
 <style scoped>
-.lab-page{max-width:1240px;margin:0 auto;padding-bottom:72px}.lab-heading{padding:8px 0 26px}.back-link{display:inline-block;margin-bottom:20px;color:var(--color-subtle);font-size:14px;font-weight:700}.lab-heading h1{margin-top:7px;font-size:clamp(32px,4vw,44px);line-height:1.2;letter-spacing:-1px}.lab-heading>p{max-width:720px;margin-top:10px;color:var(--color-subtle)}.library-head,.section-heading{display:flex;align-items:end;justify-content:space-between;gap:22px}.library-head h2,.section-heading h2{margin-top:4px;font-size:24px}.library-head p,.section-heading>p{max-width:550px;color:var(--color-subtle);font-size:13px}.scene-library{padding:20px;border:1px solid var(--color-border);border-radius:12px;background:#fff}.scene-cards{display:grid;grid-template-columns:repeat(4,1fr);gap:9px;margin-top:17px}.scene-card{display:flex;align-items:center;gap:9px;min-height:58px;padding:9px;border:1px solid #e2e9e5;border-radius:8px;background:#fff;color:#31413b;text-align:left;cursor:pointer}.scene-card:hover,.scene-card.active{border-color:#0f766e;background:#edf8f5}.scene-card b,.scene-card small{display:block}.scene-card b{font-size:13px}.scene-card small{margin-top:2px;color:#809089;font-size:10px}.scene-icon{display:grid;place-items:center;width:30px;height:30px;border-radius:7px;background:#eaf2ef;color:#236c60;font-size:16px}.workbench{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(300px,.8fr);gap:18px;margin-top:18px}.scene-panel,.control-panel,.force-card,.equation-card{position:relative;border:1px solid var(--color-border);border-radius:12px;background:#fff;overflow:hidden}.scene-host{height:490px}.scene-host :deep(canvas){display:block;width:100%;height:100%;outline:none}.scene-badge{position:absolute;top:15px;left:15px;padding:7px 11px;border-radius:99px;background:#fff;color:#53645e;font-size:12px;font-weight:750;box-shadow:0 4px 14px #16231f12}.scene-badge i{display:inline-block;width:7px;height:7px;margin-right:6px;border-radius:50%;background:#39a27d}.scene-badge i.paused{background:#bd7455}.scene-tip{position:absolute;right:16px;top:18px;color:#74827c;font-size:11px}.object-palette{position:absolute;left:12px;right:12px;bottom:55px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px;border:1px solid #dbe6e0;border-radius:8px;background:#fffffff0}.object-palette span{margin-right:3px;color:#65766f;font-size:11px;font-weight:800}.object-palette button,.scene-controls button,.scene-controls label{height:32px;padding:0 9px;border:1px solid #d5e1da;border-radius:6px;background:#fff;color:#2d433c;font-size:11px;font-weight:750;cursor:pointer}.scene-controls{position:absolute;bottom:13px;left:13px;display:flex;align-items:center;gap:7px}.scene-controls label{display:flex;align-items:center;gap:5px}.control-panel{padding:22px}.panel-title{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;font-size:15px;font-weight:850}.live-label{color:#168267;font-size:11px}.slider-control,.direction-control{display:block;margin:16px 0}.slider-control span,.direction-control span{display:flex;justify-content:space-between;color:#687770;font-size:12px}.slider-control b,.direction-control b{color:#1f3730}.slider-control input,.direction-control input{width:100%;margin-top:8px;accent-color:#0f766e}.selected-readout{display:grid;gap:3px;margin-top:18px;padding:11px;border-radius:8px;background:#f3f7f5}.selected-readout span,.selected-readout small{color:#798781;font-size:11px}.selected-readout strong{color:#176c60;font-size:13px}.divider{height:1px;margin:18px 0;background:#e4ebe7}.unit-note{color:#87948d;font-size:11px;font-weight:500}.result-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px}.result-grid>div{padding:11px;border-radius:8px;background:#f3f7f5}.result-grid small{display:block;color:#7a8881;font-size:10px}.result-grid strong{display:block;margin-top:4px;color:#1f3931;font-size:19px;font-variant-numeric:tabular-nums}.result-grid em{font-size:10px;font-style:normal;font-weight:600}.motion-note{margin-top:12px;color:#527166;font-size:12px;line-height:1.6}.analysis-section{margin-top:46px}.analysis-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px}.force-card,.equation-card{padding:22px}.force-card h3,.equation-card h3{font-size:15px}.force-list{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:17px}.force-list>span{display:flex;align-items:start;gap:7px;color:#365049;font-size:12px}.force-list small{display:block;color:#88948f;font-size:10px}.force-list i{width:8px;height:8px;margin-top:5px;border-radius:50%}.red{background:#df654f}.blue{background:#4387c8}.green{background:#39a27d}.orange{background:#d98b42}.model-note{margin-top:17px;padding-top:13px;border-top:1px solid #e6ece8;color:#7a8881;font-size:11px;line-height:1.7}.equation{margin-top:12px;color:#52645d;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:13px}.equation.highlight{display:inline-block;padding:8px 10px;border-radius:7px;background:#e8f5f1;color:#126d60;font-weight:800}@media(max-width:980px){.scene-cards{grid-template-columns:repeat(3,1fr)}.workbench,.analysis-grid{grid-template-columns:1fr}.scene-host{height:430px}}@media(max-width:620px){.lab-page{padding-bottom:40px}.library-head,.section-heading{align-items:start;flex-direction:column;gap:5px}.scene-cards{grid-template-columns:repeat(2,1fr)}.scene-host{height:340px}.scene-tip{display:none}.object-palette{bottom:54px}.object-palette button{font-size:10px}.scene-controls{gap:4px;left:8px}.scene-controls button,.scene-controls label{padding:0 7px;font-size:10px}.force-list{grid-template-columns:1fr}.control-panel{padding:18px}}
+.lab-page { max-width: 1240px; margin: 0 auto; padding-bottom: 72px; }
+.lab-heading { padding: 8px 0 26px; }
+.back-link { display: inline-block; margin-bottom: 18px; color: var(--color-subtle); font-size: 14px; font-weight: 700; }
+.lab-heading h1 { margin-top: 7px; font-size: clamp(32px, 4vw, 44px); line-height: 1.2; letter-spacing: -1px; }
+.lab-heading > p { max-width: 720px; margin-top: 10px; color: var(--color-subtle); }
+
+.scene-library { padding: 20px; border: 1px solid var(--color-border); border-radius: 12px; background: #fff; }
+.library-head, .section-heading { display: flex; align-items: end; justify-content: space-between; gap: 22px; }
+.library-head h2, .section-heading h2 { margin-top: 4px; font-size: 24px; }
+.library-head p, .section-heading > p { max-width: 560px; color: var(--color-subtle); font-size: 13px; }
+.scene-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 9px; margin-top: 16px; }
+.scene-card { display: flex; align-items: center; gap: 9px; min-height: 56px; padding: 9px; border: 1px solid #e2e9e5; border-radius: 8px; background: #fff; color: #31413b; text-align: left; cursor: pointer; transition: border-color .18s, background .18s; }
+.scene-card:hover { border-color: #9ec9c1; background: #f6fbf9; }
+.scene-card.active { border-color: var(--color-accent); background: #edf8f5; box-shadow: 0 0 0 1px var(--color-accent) inset; }
+.scene-meta b, .scene-meta small { display: block; }
+.scene-meta b { font-size: 13px; }
+.scene-meta small { margin-top: 2px; color: #7b8b85; font-size: 10px; }
+.scene-icon { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 7px; background: #eaf2ef; color: #236c60; font-size: 16px; flex: none; }
+
+.workbench { display: grid; grid-template-columns: minmax(0, 1.5fr) 372px; gap: 18px; margin-top: 18px; align-items: start; }
+.stage-card { position: relative; border: 1px solid var(--color-border); border-radius: 12px; background: #fff; overflow: hidden; }
+.scene-host { height: 520px; }
+.scene-host :deep(canvas) { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
+
+.stage-top { position: absolute; top: 13px; left: 13px; right: 13px; display: flex; align-items: start; justify-content: space-between; gap: 10px; pointer-events: none; }
+.stage-badge { display: inline-flex; align-items: center; padding: 7px 11px; border-radius: 99px; background: #fffffff2; color: #53645e; font-size: 12px; font-weight: 750; box-shadow: 0 4px 14px #16231f12; }
+.stage-badge i { width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: #b3c2bc; }
+.stage-badge i.live { background: #2f9e7f; box-shadow: 0 0 0 3px #2f9e7f26; }
+.view-tools { display: flex; gap: 4px; pointer-events: auto; }
+.view-tools button { height: 30px; padding: 0 9px; border: 1px solid #dbe6e0; border-radius: 7px; background: #fffffff2; color: #4a5d57; font-size: 11px; font-weight: 750; cursor: pointer; }
+.view-tools button:hover { border-color: #9ec9c1; }
+.view-tools button.on { border-color: var(--color-accent); color: var(--color-accent); background: #edf8f5; }
+
+.palette { position: absolute; top: 56px; right: 13px; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; max-width: 330px; padding: 8px; border: 1px solid #dbe6e0; border-radius: 9px; background: #ffffffF2; box-shadow: 0 6px 18px #16231f14; }
+.palette span { margin-right: 2px; color: #65766f; font-size: 11px; font-weight: 800; }
+.palette button { height: 28px; padding: 0 8px; border: 1px solid #d5e1da; border-radius: 6px; background: #fff; color: #2d433c; font-size: 11px; font-weight: 750; cursor: pointer; }
+.palette button:hover { border-color: var(--color-accent); color: var(--color-accent); }
+.palette button.ghost { color: #7b8b85; }
+
+.playbar { position: absolute; bottom: 12px; left: 12px; right: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px; border: 1px solid #e2e9e5; border-radius: 9px; background: #ffffffF2; box-shadow: 0 6px 18px #16231f10; }
+.playbar button { height: 30px; padding: 0 10px; border: 1px solid #d5e1da; border-radius: 6px; background: #fff; color: #2d433c; font-size: 11px; font-weight: 750; cursor: pointer; }
+.playbar button:hover { border-color: #9ec9c1; }
+.playbar button.primary { border-color: var(--color-accent); background: var(--color-accent); color: #fff; }
+.playbar .speed { display: flex; gap: 2px; padding: 2px; border: 1px solid #e2e9e5; border-radius: 7px; background: #f6faf8; }
+.playbar .speed button { height: 24px; padding: 0 7px; border: none; background: transparent; color: #6c7d77; }
+.playbar .speed button.on { background: #fff; color: var(--color-accent); box-shadow: 0 1px 4px #16231f14; }
+.playbar label { display: flex; align-items: center; gap: 5px; margin-left: 2px; color: #4a5d57; font-size: 11px; font-weight: 700; cursor: pointer; }
+
+.side { display: grid; gap: 14px; }
+.panel { padding: 14px; border: 1px solid var(--color-border); border-radius: 12px; background: #fff; }
+.panel-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; font-size: 13px; font-weight: 800; color: var(--color-ink-soft); }
+.hint { color: var(--color-muted); font-size: 11px; font-weight: 700; }
+.row-actions { display: flex; gap: 4px; }
+.row-actions button { height: 24px; padding: 0 8px; border: 1px solid #dbe6e0; border-radius: 5px; background: #fff; color: #4a5d57; font-size: 11px; font-weight: 700; cursor: pointer; }
+.row-actions button:disabled { opacity: .45; cursor: not-allowed; }
+
+.slider { display: block; margin-bottom: 13px; }
+.slider:last-child { margin-bottom: 0; }
+.slider > span { display: flex; align-items: center; justify-content: space-between; color: var(--color-subtle); font-size: 12px; }
+.slider b { color: var(--color-accent); font-size: 13px; }
+.slider input[type='range'] { width: 100%; margin-top: 6px; accent-color: var(--color-accent); }
+
+.readouts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.readouts div { padding: 9px 10px; border-radius: 8px; background: #f4f8f6; }
+.readouts small { display: block; color: #7b8b85; font-size: 10px; }
+.readouts strong { display: block; margin-top: 2px; color: #176c60; font-size: 16px; font-variant-numeric: tabular-nums; }
+.readouts em { margin-left: 3px; color: #6c7d77; font-size: 10px; font-style: normal; font-weight: 600; }
+
+.empty { color: #8a9791; font-size: 11.5px; line-height: 1.6; }
+.table-scroll { max-height: 168px; overflow: auto; }
+.data-table { width: 100%; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; }
+.data-table th, .data-table td { padding: 5px 6px; border-bottom: 1px solid #eef2f0; text-align: right; white-space: nowrap; }
+.data-table th { position: sticky; top: 0; background: #fff; color: #6c7d77; font-weight: 700; text-align: right; }
+.data-table td:first-child, .data-table th:first-child { text-align: left; color: #4a5d57; }
+
+.analysis { margin-top: 22px; }
+.section-heading { align-items: end; }
+.analysis-grid { display: grid; grid-template-columns: 1fr 1.15fr; gap: 16px; margin-top: 14px; }
+.info-card { padding: 16px; border: 1px solid var(--color-border); border-radius: 12px; background: #fff; }
+.info-card h3 { font-size: 14px; color: var(--color-ink-soft); }
+.force-list { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-top: 12px; }
+.force-list > span { display: flex; align-items: start; gap: 7px; color: #365049; font-size: 12px; }
+.force-list i { width: 8px; height: 8px; margin-top: 5px; border-radius: 50%; flex: none; }
+.force-list small { display: block; color: #88948f; font-size: 10px; }
+.model-note { margin-top: 12px; padding-top: 10px; border-top: 1px dashed #e2e9e5; color: #7b8b85; font-size: 11px; line-height: 1.6; }
+
+.equation { margin-top: 7px; padding: 7px 10px; border-radius: 7px; background: #f4f8f6; color: #2d433c; font-size: 13px; font-family: 'SFMono-Regular', Consolas, monospace; }
+.equation.highlight { background: #eaf6f2; color: #0f6b60; font-weight: 700; }
+.result-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+.result-grid div { padding: 8px 10px; border: 1px solid #eef2f0; border-radius: 8px; }
+.result-grid small { display: block; color: #7b8b85; font-size: 10px; }
+.result-grid strong { display: block; margin-top: 2px; color: #176c60; font-size: 15px; font-variant-numeric: tabular-nums; }
+.result-grid em { margin-left: 3px; color: #6c7d77; font-size: 10px; font-style: normal; font-weight: 600; }
+
+@media (max-width: 1080px) {
+  .workbench { grid-template-columns: 1fr; }
+  .scene-cards { grid-template-columns: repeat(3, 1fr); }
+  .analysis-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 720px) {
+  .scene-cards { grid-template-columns: repeat(2, 1fr); }
+  .scene-host { height: 380px; }
+  .palette { position: static; margin: 0 12px 8px; max-width: none; }
+  .library-head, .section-heading { flex-direction: column; align-items: start; gap: 8px; }
+  .force-list { grid-template-columns: 1fr; }
+}
 </style>
