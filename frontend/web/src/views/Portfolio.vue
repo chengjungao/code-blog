@@ -25,7 +25,8 @@
             <li v-for="highlight in item.highlights" :key="highlight">{{ highlight }}</li>
           </ul>
         </div>
-        <a v-if="item.link" :href="item.link" target="_blank" rel="noopener" class="portfolio-link">查看项目 →</a>
+        <router-link v-if="item.route" :to="item.route" class="portfolio-link">进入模拟器 →</router-link>
+        <a v-else-if="item.link" :href="item.link" target="_blank" rel="noopener" class="portfolio-link">查看项目 →</a>
       </article>
     </section>
   </div>

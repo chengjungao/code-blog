@@ -4,6 +4,7 @@ import { trackPageview } from '../utils/tracker'
 const routes = [
   { path: '/', name: 'Home', component: () => import('../views/Home.vue') },
   { path: '/portfolio', name: 'Portfolio', component: () => import('../views/Portfolio.vue') },
+  { path: '/mechanics', name: 'MechanicsLab', component: () => import('../views/MechanicsLab.vue') },
   { path: '/notes', name: 'Notes', component: () => import('../views/Notes.vue') },
   { path: '/notes/page/:pageNum', name: 'NotesPage', component: () => import('../views/Notes.vue') },
   { path: '/notes/:blogId', name: 'NoteDetail', component: () => import('../views/BlogDetail.vue') },

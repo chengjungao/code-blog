@@ -48,6 +48,20 @@ export const profile = {
 
 export const portfolioItems = [
   {
+    title: '力学实验室',
+    type: '交互式物理 · 个人项目',
+    status: '体验版',
+    route: '/mechanics',
+    tags: ['Vue 3', 'Three.js', '高中物理', '交互可视化'],
+    description:
+      '在浏览器中搭建高中力学的经典情景，实时查看物体受力、公式推导与运动过程；覆盖直线运动、功与能、振动、动量与圆周运动。',
+    highlights: [
+      '13 个场景：斜面、抛体、弹簧、单摆、滑轮、碰撞、传送带等',
+      '自由器材库：摆放物块、小球、小车、弹簧和滑轮并施加可调外力',
+      '逐项查看受力矢量、实时计算结果，并播放、暂停和重置运动动画'
+    ]
+  },
+  {
     title: 'AI 搜索 Agent',
     type: 'AI 应用 · 2025.12~2026.06',
     status: '已上线',
