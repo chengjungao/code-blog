@@ -23,7 +23,17 @@ export const CONTROLS = {
   radius: { key: 'radius', label: '圆周半径 r', min: 1, max: 3.4, step: 0.1, unit: ' m' },
   omega: { key: 'omega', label: '角速度 ω', min: 0.5, max: 4, step: 0.1, unit: ' rad/s' },
   beltSpeed: { key: 'beltSpeed', label: '皮带速度', min: 0.5, max: 8, step: 0.5, unit: ' m/s' },
-  direction: { key: 'direction', label: '施力方向', min: 0, max: 359, step: 1, unit: '°' }
+  direction: { key: 'direction', label: '施力方向', min: 0, max: 359, step: 1, unit: '°' },
+  f1: { key: 'f1', label: '分力 F₁', min: 0, max: 20, step: 0.5, unit: ' N' },
+  f2: { key: 'f2', label: '分力 F₂', min: 0, max: 20, step: 0.5, unit: ' N' },
+  between: { key: 'between', label: '两力夹角 θ', min: 0, max: 180, step: 1, unit: '°' },
+  accel: { key: 'accel', label: '电梯加速度', min: 0, max: 9, step: 0.2, unit: ' m/s²' },
+  vTop: { key: 'vTop', label: '最高点速度 v', min: 1, max: 12, step: 0.5, unit: ' m/s' },
+  f1: { key: 'f1', label: '分力 F₁', min: 0, max: 20, step: 0.5, unit: ' N' },
+  f2: { key: 'f2', label: '分力 F₂', min: 0, max: 20, step: 0.5, unit: ' N' },
+  between: { key: 'between', label: '两力夹角 θ', min: 0, max: 180, step: 1, unit: '°' },
+  accel: { key: 'accel', label: '电梯加速度', min: 0, max: 9, step: 0.2, unit: ' m/s²' },
+  vTop: { key: 'vTop', label: '最高点速度 v', min: 1, max: 12, step: 0.5, unit: ' m/s' }
 }
 
 /** 需要两位小数的参数（其余按输入原样显示，避免 2 显示成 2.00） */

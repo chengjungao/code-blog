@@ -13,7 +13,7 @@
           <span class="page-kicker">SCENE LIBRARY</span>
           <h2>场景库</h2>
         </div>
-        <p>13 个模型覆盖运动、相互作用、能量、曲线运动、振动与动量。</p>
+        <p>{{ SCENES.length }} 个模型覆盖运动、相互作用、能量、曲线运动、振动与动量。</p>
       </div>
       <div class="scene-cards">
         <button
@@ -46,11 +46,35 @@
           </div>
         </div>
 
-        <div v-if="isFree" class="palette">
-          <span>器材库</span>
-          <button v-for="kind in freeKinds" :key="kind.id" @click="addFree(kind.id)">{{ kind.label }}</button>
-          <button class="ghost" @click="undoFree">撤销</button>
-          <button class="ghost" @click="clearFree">清空</button>
+        <div v-if="isFree" class="free-tools">
+          <div class="free-row">
+            <button class="tool" :class="{ on: drawerOpen }" @click="drawerOpen = !drawerOpen">＋ 器材</button>
+            <button class="tool" :class="{ on: linkMode }" @click="toggleLinkMode">{{ linkMode ? '✓ 结束连接' : '连接器材' }}</button>
+            <button class="tool" @click="undoFree">撤销</button>
+            <button class="tool" @click="clearFree">清空</button>
+          </div>
+
+          <div v-if="drawerOpen" class="drawer">
+            <div v-for="group in PART_GROUPS" :key="group.key" class="drawer-group">
+              <div class="drawer-head"><b>{{ group.label }}</b><small>{{ group.hint }}</small></div>
+              <div class="drawer-items">
+                <button v-for="id in group.items" :key="id" @click="addPart(id)">{{ PARTS[id].label }}</button>
+              </div>
+            </div>
+            <p class="drawer-note">点器材放进场地；连接方式在「连接器材」里选。</p>
+          </div>
+
+          <div v-if="linkMode" class="link-bar">
+            <div class="link-picks">
+              <button
+                v-for="tool in LINK_TOOLS"
+                :key="tool.id"
+                :class="{ on: linkTool === tool.id }"
+                @click="pickTool(tool.id)"
+              >{{ tool.label }}</button>
+            </div>
+            <p v-if="linkTip" class="link-tip">{{ linkTip }}</p>
+          </div>
         </div>
 
         <div class="playbar">
@@ -67,11 +91,63 @@
 
       <aside class="side">
         <section class="panel">
-          <div class="panel-title"><span>{{ scene.title }}参数</span><span class="hint">实时推演</span></div>
-          <label v-for="control in controls" :key="control.key" class="slider">
-            <span>{{ control.label }} <b>{{ formatParamValue(control, params[control.key]) }}{{ control.unit }}</b></span>
-            <input v-model.number="params[control.key]" type="range" :min="control.min" :max="control.max" :step="control.step" />
-          </label>
+          <div class="panel-title">
+            <span>{{ isFree ? '搭建参数' : scene.title + '参数' }}</span>
+            <span class="hint">{{ isFree ? '选中器材后可调' : '实时推演' }}</span>
+          </div>
+
+          <template v-if="isFree">
+            <p v-if="!selectedHandle" class="empty">点场地里的器材可以改质量；按住拖动可以摆位置。</p>
+            <template v-else>
+              <div class="selected-head">
+                <b>{{ selectedHandle.label }}</b>
+                <button @click="deleteSelected">删除</button>
+              </div>
+              <label v-for="item in selectedEditable" :key="item.key" class="slider">
+                <span>{{ item.label }} <b>{{ selectedValue(item) }}{{ item.unit }}</b></span>
+                <input
+                  type="range"
+                  :min="item.min"
+                  :max="item.max"
+                  :step="item.step"
+                  :value="selectedValue(item)"
+                  @input="onSelectedParam(item, $event)"
+                />
+              </label>
+              <p v-if="!selectedEditable.length" class="empty">这件器材没有可调参数。</p>
+            </template>
+            <label class="slider">
+              <span>水平外力 F <b>{{ params.force }} N</b></span>
+              <input v-model.number="params.force" type="range" min="0" max="60" step="1" />
+            </label>
+            <label class="slider">
+              <span>施力方向 <b>{{ params.direction }}°</b></span>
+              <input v-model.number="params.direction" type="range" min="0" max="360" step="5" />
+            </label>
+          </template>
+
+          <template v-else>
+            <label v-for="control in controls" :key="control.key" class="slider">
+              <span>{{ control.label }} <b>{{ formatParamValue(control, params[control.key]) }}{{ control.unit }}</b></span>
+              <input v-model.number="params[control.key]" type="range" :min="control.min" :max="control.max" :step="control.step" />
+            </label>
+          </template>
+        </section>
+
+        <section v-if="isFree" class="panel">
+          <div class="panel-title"><span>连接关系</span><span class="hint">{{ linkRows.length }} 处</span></div>
+          <p v-if="!linkRows.length" class="empty">还没有连接。点「连接器材」选一种方式，再依次点两个器材。</p>
+          <ul v-else class="link-list">
+            <li v-for="row in linkRows" :key="row.id">
+              <i :style="{ background: row.color }"></i>
+              <span>{{ row.text }}</span>
+              <button @click="removeLinkById(row.id)">断开</button>
+            </li>
+          </ul>
+          <div class="demo-strip">
+            <span>示范组合</span>
+            <button v-for="demo in DEMOS" :key="demo.id" :title="demo.hint" @click="loadDemo(demo.id)">{{ demo.label }}</button>
+          </div>
         </section>
 
         <section class="panel">
@@ -82,7 +158,7 @@
               <strong>{{ row.value }}<em>{{ row.unit }}</em></strong>
             </div>
           </div>
-          <p v-else class="empty">自由搭建模式无固定模型读数，可用下方数据表记录选取器材的运动。</p>
+          <p v-else class="empty">{{ isFree ? '选一个器材，这里显示它的速度、加速度与动能。' : '当前场景没有读数。' }}</p>
         </section>
 
         <section class="panel">
@@ -149,7 +225,9 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch 
 import * as THREE from 'three'
 import { SCENES, SCENE_BY_ID, DEFAULT_PARAMS } from '../lab/scenes/index.js'
 import { createScene3D } from '../lab/render/scene3d.js'
-import { createFreeWorld } from '../lab/physics/freeWorld.js'
+import { createFreeWorld } from '../lab/free/world.js'
+import { PARTS, PART_GROUPS, LINK_TOOLS, LINK_BY_ID } from '../lab/free/parts.js'
+import { DEMOS, DEMO_BY_ID } from '../lab/free/presets.js'
 import { CONTROLS, formatParamValue } from '../lab/controls.js'
 import { setPageMeta } from '../utils/seo'
 
@@ -181,11 +259,16 @@ let lastTs = 0
 let lastShown = 0
 let trailAnchor = new THREE.Vector3(1e9, 0, 0)
 let freeCount = 0
+let freeClock = 0
+let lastFreeReadout = 0
 
 const raycaster = new THREE.Raycaster()
 const pointer = new THREE.Vector2()
 const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)
 const dragPoint = new THREE.Vector3()
+const guideFrom = new THREE.Vector3()
+const guideTo = new THREE.Vector3()
+const camDir = new THREE.Vector3()
 
 const viewPresets = [
   { key: 'iso', label: '斜视' },
@@ -194,31 +277,44 @@ const viewPresets = [
   { key: 'side', label: '侧视' }
 ]
 
-const freeKinds = [
-  { id: 'block', label: '＋ 物块' },
-  { id: 'ball', label: '＋ 小球' },
-  { id: 'cart', label: '＋ 小车' },
-  { id: 'spring', label: '＋ 弹簧' },
-  { id: 'pulley', label: '＋ 滑轮' }
-]
+/* ---------------------------------------------------------- 自由搭建的状态 */
+
+const drawerOpen = ref(false)
+const linkMode = ref(false)
+const linkTool = ref(null)
+const linkPending = shallowRef(null)
+const linkTip = ref('')
+const selectedHandle = shallowRef(null)
+/** 连接列表的快照：world.links 是普通数组，靠这里同步给模板 */
+const linkRows = ref([])
+
+const linkToolMeta = computed(() => (linkTool.value ? LINK_BY_ID[linkTool.value] : null))
+
+const selectedEditable = computed(() => selectedHandle.value?.part?.editable || [])
 
 /** 每个场景「研究对象」在 handles 里的键，用于画受力箭头、轨迹与聚焦 */
 const ANCHOR_KEY = {
   cart: 'cart', incline: 'block', energy: 'ball', fall: 'ball', projectile: 'ball',
   spring: 'block', pendulum: 'ball', pulley: 'left', collision: 'first',
-  circular: 'ball', conveyor: 'cart', board: 'block'
+  circular: 'ball', conveyor: 'cart', board: 'block',
+  forces: 'origin', friction: 'block', elevator: 'block', loop: 'ball'
 }
 
 /** 自由搭建没有固定公式，给一份说明型结论，避免右侧与下方出现空白 */
 const FREE_RESULT = {
-  summary: '自由搭建：器材受真实重力，会落地、堆叠、碰撞。',
-  motion: '拖动器材摆位，松手后恢复动力学；选中器材后可用「水平外力」推动它。',
-  equationTitle: '自由搭建',
-  equations: ['拖动 = 运动学跟随（不受力）', '松手 = 恢复动力学（受重力与碰撞）', '选中 + 外力 = 牛顿第二定律'],
-  conclusion: '物块 2 kg · 小球 1 kg · 小车 4 kg',
+  summary: '自由搭建：器材受真实重力，会落地、堆叠、碰撞；器材之间可以用绳、杆、弹簧、铰链连起来。',
+  motion: '拖动器材摆位，松手后恢复动力学；选中器材后可用「水平外力」推它。',
+  equationTitle: '搭建与连接',
+  equations: [
+    '绳：只能拉不能推，两端距离 ≤ 绳长',
+    '杆：可拉可压，两端距离 = 杆长',
+    '弹簧：F = kx，可伸长可压缩',
+    '绕滑轮绳：一端上升多少，另一端就下降多少'
+  ],
+  conclusion: '物块 2 kg · 小球 1 kg · 小车 4 kg · 砝码 0.5 kg',
   cards: [],
   forces: [],
-  assumption: '使用 cannon-es 刚体引擎：重力 9.8 m/s²、接触摩擦与弹性碰撞；弹簧、滑轮在自由模式中是静态摆件。'
+  assumption: '刚体引擎 cannon-es：重力 9.8 m/s²。连接按锚点求解（绳/杆/弹簧作用在连接点上），器材按质点处理，与高中受力分析的画法一致。'
 }
 
 const scene = computed(() => SCENE_BY_ID[sceneId.value])
@@ -273,20 +369,30 @@ function loadScene(id) {
   handles = null
   freeCount = 0
   selectedLabel.value = ''
+  selectedHandle.value = null
+  drawerOpen.value = false
+  linkMode.value = false
+  linkTool.value = null
+  linkPending.value = null
+  linkTip.value = ''
+  linkRows.value = []
 
-  if (id === 'free') world = createFreeWorld()
+  if (id === 'free') world = createFreeWorld({ kit: s3d.kit, root: s3d.kit.root })
   handles = next.mount(s3d.kit, params)
   next.refresh?.(handles, params)
 
   resetClock()
-  s3d.applyPreset('iso')
-  activePreset.value = 'iso'
+  // 平面矢量类场景（力的合成、竖直圆周）正视才看得清，其余用斜视
+  const view = next.defaultView || 'iso'
+  s3d.applyPreset(view)
+  activePreset.value = view
   if (next.model) applyState(0)
   else readings.value = []
 }
 
 function resetClock() {
   tau = 0
+  freeClock = 0
   finished.value = false
   lastShown = -1
   s3d.clearTrail()
@@ -353,32 +459,195 @@ function focusAnchor() {
 
 /* ------------------------------------------------------------ 自由搭建操作 */
 
-function addFree(kind) {
+function addPart(partId) {
   if (!isFree.value || !world) return
+  const part = PARTS[partId]
+  if (!part) return
   const slot = freeCount++
-  const x = ((slot % 4) - 1.5) * 1.7
-  const z = (Math.floor(slot / 4) % 3 - 1) * 1.6
-  let mesh
-  if (kind === 'block') mesh = s3d.kit.block('#0f766e', '自由物块')
-  else if (kind === 'ball') mesh = s3d.kit.ball('#df8d57', '自由小球')
-  else if (kind === 'cart') mesh = s3d.kit.cart('#317b96', '自由小车')
-  else if (kind === 'pulley') mesh = s3d.kit.torus(0.45, 0.07, '#d0954b', '自由滑轮')
-  else if (kind === 'spring') mesh = s3d.kit.line([new THREE.Vector3(-0.7, 0, 0), new THREE.Vector3(0.7, 0, 0)], '#df8d57')
-  if (!mesh) return
-  const handle = world.add(mesh, kind, { x, y: kind === 'pulley' ? 1.6 : kind === 'ball' ? 1.2 : 1.1, z })
+  const at = { x: ((slot % 4) - 1.5) * 2.2, z: (Math.floor(slot / 4) % 3 - 1) * 2.2 }
+  if (!part.static) {
+    // 从「静置高度」稍微抬高一点放下，而不是从 2.6 m 砸下来弹得到处滚
+    at.y = (world.restHeight?.(part) ?? 0) + 0.06
+  } else if (partId === 'pulley') {
+    at.y = 2.2
+  }
+
+  const handle = world.addPart(partId, at)
+  if (!handle) return
   world.select(handle)
-  selectedLabel.value = mesh.userData.label || '器材'
+  selectHandle(handle)
   if (!playing.value) playing.value = true
 }
 
+function selectHandle(handle) {
+  selectedHandle.value = handle
+  selectedLabel.value = handle?.label || ''
+  readings.value = handle ? world?.readout(handle) || [] : []
+}
+
+function selectedValue(item) {
+  const handle = selectedHandle.value
+  if (!handle) return 0
+  if (item.key === 'mass') return Math.round(handle.body.mass * 10) / 10
+  if (item.key === 'angle') return handle.opts.angle ?? 30
+  return item.min ?? 0
+}
+
+function onSelectedParam(item, event) {
+  const handle = selectedHandle.value
+  if (!handle || !world) return
+  const value = Number(event.target.value)
+  if (item.key === 'mass') world.setMass(handle, value)
+  else if (item.key === 'angle') world.setAngle(handle, value)
+  selectHandle(handle)
+}
+
+function deleteSelected() {
+  if (!selectedHandle.value || !world) return
+  world.remove(selectedHandle.value)
+  selectHandle(null)
+  refreshLinks()
+}
+
 function undoFree() {
-  world?.removeLast()
+  const list = world?.handles || []
+  const last = list[list.length - 1]
+  if (!last || !world) return
+  world.remove(last)
+  if (selectedHandle.value === last) selectHandle(null)
+  refreshLinks()
 }
 
 function clearFree() {
   world?.clear()
   freeCount = 0
-  selectedLabel.value = ''
+  selectHandle(null)
+  linkRows.value = []
+  linkPending.value = null
+}
+
+function loadDemo(id) {
+  const demo = DEMO_BY_ID[id]
+  if (!demo || !world) return
+  world.clear()
+  freeCount = 0
+  linkRows.value = []
+  const out = demo.build(world)
+  refreshLinks()
+  const target = out?.focus
+  if (target) {
+    world.select(target)
+    selectHandle(target)
+  }
+  if (!playing.value) playing.value = true
+}
+
+/* ------------------------------------------------------------ 连接交互 */
+
+function toggleLinkMode() {
+  linkMode.value = !linkMode.value
+  linkPending.value = null
+  if (!linkMode.value) linkTool.value = null
+  world?.highlight(null)
+  world?.clearGuide()
+  linkTip.value = linkMode.value ? '先选一种连接方式' : ''
+}
+
+function pickTool(id) {
+  linkTool.value = id
+  linkPending.value = null
+  world?.highlight(null)
+  world?.clearGuide()
+  linkTip.value = id === 'hinge'
+    ? '点一个器材，把它钉在当前位置当转轴'
+    : id === 'pulleyRope'
+      ? '先点定滑轮，再点两端的物体'
+      : '依次点两个器材即可连接'
+}
+
+function refreshLinks() {
+  linkRows.value = (world?.links || []).map(link => ({
+    id: link.id,
+    color: LINK_BY_ID[link.type]?.color || '#8a9a94',
+    text: link.type === 'pulleyRope'
+      ? `绕滑轮：${link.a.label} ↔ ${link.b.label}`
+      : `${LINK_BY_ID[link.type].label}：${link.a.label} ↔ ${link.b?.label || '转轴'}`
+  }))
+}
+
+function removeLinkById(id) {
+  const link = world?.links.find(item => item.id === id)
+  world?.removeLink(link)
+  refreshLinks()
+}
+
+/** 连接模式下的点击：收集端点，凑够就建约束 */
+function handleLinkClick(handle) {
+  if (!world) return
+  if (!linkTool.value) {
+    linkTip.value = '先在上方选一种连接方式'
+    return
+  }
+
+  // 铰链：点一下就把器材钉在当前位置
+  if (linkTool.value === 'hinge') {
+    const result = world.pin(handle)
+    linkTip.value = result.error || `${handle.label} 已固定在当前位置`
+    if (!result.error) refreshLinks()
+    return
+  }
+  if (linkTool.value === 'pulleyRope') {
+    const pending = linkPending.value
+    if (!pending) {
+      if (handle.partId !== 'pulley') {
+        linkTip.value = '第一步请点一个定滑轮'
+        return
+      }
+      linkPending.value = { pulley: handle }
+      world.highlight(handle)
+      linkTip.value = '滑轮已选，点第一个物体'
+      return
+    }
+    if (!pending.a) {
+      if (handle === pending.pulley || handle.part.static) {
+        linkTip.value = '请点一个会动的物体'
+        return
+      }
+      linkPending.value = { ...pending, a: handle }
+      world.highlight(handle)
+      linkTip.value = '再点第二个物体（另一端）'
+      return
+    }
+    if (handle === pending.a || handle === pending.pulley) {
+      linkTip.value = '换一个物体作为另一端'
+      return
+    }
+    const result = world.createPulleyRope(pending.pulley, pending.a, handle)
+    linkTip.value = result.error || '连接完成'
+    linkPending.value = null
+    world.highlight(null)
+    world.clearGuide()
+    refreshLinks()
+    return
+  }
+
+  const pending = linkPending.value
+  if (!pending) {
+    linkPending.value = handle
+    world.highlight(handle)
+    linkTip.value = `已选 ${handle.label}，再点另一个器材`
+    return
+  }
+  if (pending === handle) {
+    linkTip.value = '换一个器材，不能连自己'
+    return
+  }
+  const result = world.connect(linkTool.value, pending, handle)
+  linkTip.value = result.error || '连接完成'
+  linkPending.value = null
+  world.highlight(null)
+  world.clearGuide()
+  refreshLinks()
 }
 
 /* ------------------------------------------------------------------ 数据记录 */
@@ -420,10 +689,18 @@ function advance(dt) {
     if (playing.value) {
       world.step(Math.min(dt, 0.05) * speed.value)
       world.sync()
-      const selected = world.selected
-      if (selected && params.force > 0 && selected.body.mass > 0) {
+      const sel = world.selected
+      if (sel && params.force > 0 && sel.body.mass > 0) {
         world.applyForce(params.direction, params.force)
       }
+      freeClock += Math.min(dt, 0.05) * speed.value
+      timeLabel.value = freeClock.toFixed(2)
+    }
+    // 读数节流，避免每帧触发一次响应式更新
+    const now = performance.now()
+    if (selectedHandle.value && now - lastFreeReadout > 120) {
+      lastFreeReadout = now
+      readings.value = world.readout(selectedHandle.value)
     }
     return
   }
@@ -470,8 +747,15 @@ function tick(timestamp) {
   frameId = requestAnimationFrame(tick)
   const dt = Math.min(0.05, (timestamp - lastTs) / 1000 || 0)
   lastTs = timestamp
-  advance(dt)
-  renderFrame()
+  try {
+    advance(dt)
+    renderFrame()
+  } catch (error) {
+    // 一帧出错不该让整个画面静默卡死：停掉循环并把异常抛给全局错误层
+    cancelAnimationFrame(frameId)
+    frameId = 0
+    throw error
+  }
 }
 
 /* ------------------------------------------------------------------ 拖拽交互 */
@@ -487,20 +771,67 @@ function onPointerDown(event) {
   toPointer(event)
   const meshes = world.handles.map(item => item.mesh).filter(Boolean)
   const hits = raycaster.intersectObjects(meshes, true)
-  if (!hits.length) return
+  if (!hits.length) {
+    if (linkMode.value) {
+      linkPending.value = null
+      world.highlight(null)
+      world.clearGuide()
+    }
+    return
+  }
   const handle = world.findByObject(hits[0].object)
   if (!handle) return
+
+  // 连接模式下点击只用来选端点，不拖动器材
+  if (linkMode.value) {
+    handleLinkClick(handle)
+    return
+  }
+
   world.beginDrag(handle)
-  selectedLabel.value = handle.mesh.userData.label || '器材'
+  selectHandle(handle)
   dragPlane.constant = -handle.body.position.y
   s3d.controls.enabled = false
   s3d.renderer.domElement.setPointerCapture(event.pointerId)
 }
 
 function onPointerMove(event) {
-  if (!world?.dragging) return
+  if (!world) return
+  if (world.dragging) {
+    toPointer(event)
+    if (raycaster.ray.intersectPlane(dragPlane, dragPoint)) world.dragTo(dragPoint)
+    return
+  }
+  if (!isFree.value) return
+
+  // 悬停反馈：让用户先看清「会点到谁」，再决定按不按下去。
+  // 场景一复杂，没有悬停描边就等于盲点。
   toPointer(event)
-  if (raycaster.ray.intersectPlane(dragPlane, dragPoint)) world.dragTo(dragPoint)
+  const meshes = world.handles.map(item => item.mesh).filter(Boolean)
+  const hits = raycaster.intersectObjects(meshes, true)
+  const handle = hits.length ? world.findByObject(hits[0].object) : null
+  world.hover(handle)
+  s3d.renderer.domElement.style.cursor = handle ? (linkMode.value ? 'pointer' : 'grab') : 'default'
+  updateGuide()
+}
+
+/** 已选第一个端点时，从它的锚点拉一条虚线跟着光标走 */
+function updateGuide() {
+  if (!world) return
+  const pending = linkPending.value
+  const origin = pending?.body ? pending : pending?.a || pending?.pulley || null
+  if (!linkMode.value || !origin?.body) {
+    world.clearGuide()
+    return
+  }
+  const p = origin.body.position
+  guideFrom.set(p.x, p.y, p.z)
+  // 用一个过起点、正对相机的平面接住光标，虚线就落在屏幕平面上
+  s3d.camera.getWorldDirection(camDir)
+  dragPlane.setFromNormalAndCoplanarPoint(camDir, guideFrom)
+  if (!raycaster.ray.intersectPlane(dragPlane, dragPoint)) return
+  guideTo.set(dragPoint.x, dragPoint.y, dragPoint.z)
+  world.setGuide(guideFrom, guideTo)
 }
 
 function onPointerUp() {
@@ -594,11 +925,39 @@ watch(
 .view-tools button:hover { border-color: #9ec9c1; }
 .view-tools button.on { border-color: var(--color-accent); color: var(--color-accent); background: #edf8f5; }
 
-.palette { position: absolute; top: 56px; right: 13px; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; max-width: 330px; padding: 8px; border: 1px solid #dbe6e0; border-radius: 9px; background: #ffffffF2; box-shadow: 0 6px 18px #16231f14; }
-.palette span { margin-right: 2px; color: #65766f; font-size: 11px; font-weight: 800; }
-.palette button { height: 28px; padding: 0 8px; border: 1px solid #d5e1da; border-radius: 6px; background: #fff; color: #2d433c; font-size: 11px; font-weight: 750; cursor: pointer; }
-.palette button:hover { border-color: var(--color-accent); color: var(--color-accent); }
-.palette button.ghost { color: #7b8b85; }
+/* 浮层容器本身不吃指针：透明盒子也是命中目标，会挡住半个画布的点击 */
+.free-tools { position: absolute; top: 52px; left: 13px; z-index: 6; display: flex; flex-direction: column; gap: 7px; width: 344px; max-width: calc(100% - 26px); pointer-events: none; }
+.free-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 7px; border: 1px solid #dbe6e0; border-radius: 9px; background: #ffffffF2; box-shadow: 0 6px 18px #16231f14; pointer-events: auto; }
+.tool { height: 28px; padding: 0 9px; border: 1px solid #d5e1da; border-radius: 6px; background: #fff; color: #2d433c; font-size: 11px; font-weight: 750; cursor: pointer; }
+.tool:hover { border-color: var(--color-accent); color: var(--color-accent); }
+.tool.on { border-color: var(--color-accent); background: var(--color-accent); color: #fff; }
+.drawer { display: flex; flex-direction: column; gap: 9px; padding: 10px; border: 1px solid #dbe6e0; border-radius: 10px; background: #ffffffF7; box-shadow: 0 10px 26px #16231f1f; max-height: 322px; overflow: auto; pointer-events: auto; }
+.drawer-group { display: flex; flex-direction: column; gap: 6px; }
+.drawer-head { display: flex; align-items: baseline; gap: 6px; }
+.drawer-head b { color: #2d433c; font-size: 11.5px; }
+.drawer-head small { color: #7b8b85; font-size: 10px; }
+.drawer-items { display: flex; flex-wrap: wrap; gap: 5px; }
+.drawer-items button { height: 27px; padding: 0 10px; border: 1px solid #d5e1da; border-radius: 6px; background: #fbfdfc; color: #2d433c; font-size: 11px; font-weight: 700; cursor: pointer; }
+.drawer-items button:hover { border-color: var(--color-accent); color: var(--color-accent); background: #fff; }
+.drawer-note { margin: 0; color: #7b8b85; font-size: 10px; line-height: 1.4; }
+.link-bar { display: flex; flex-direction: column; gap: 5px; padding: 8px; border: 1px solid #e6dcc4; border-radius: 9px; background: #fffdf6F5; box-shadow: 0 6px 18px #16231f12; pointer-events: auto; }
+.link-picks { display: flex; flex-wrap: wrap; gap: 5px; }
+.link-picks button { height: 26px; padding: 0 9px; border: 1px solid #e0d6bd; border-radius: 6px; background: #fff; color: #5c5340; font-size: 11px; font-weight: 700; cursor: pointer; }
+.link-picks button:hover { border-color: #d7a33d; }
+.link-picks button.on { border-color: #e0a83c; background: #fdf1d8; color: #8a6412; }
+.link-tip { margin: 0; color: #8a6412; font-size: 10.5px; line-height: 1.35; }
+.selected-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px; }
+.selected-head b { color: #23413a; font-size: 12px; }
+.selected-head button { height: 22px; padding: 0 7px; border: 1px solid #e7cdc8; border-radius: 5px; background: #fff; color: #b3443a; font-size: 10.5px; font-weight: 700; cursor: pointer; }
+.link-list { display: flex; flex-direction: column; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.link-list li { display: flex; align-items: center; gap: 6px; padding: 5px 7px; border: 1px solid #e4ece8; border-radius: 6px; background: #fbfdfc; font-size: 11px; color: #33473f; }
+.link-list i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.link-list span { flex: 1; }
+.link-list button { height: 20px; padding: 0 6px; border: 1px solid #e7cdc8; border-radius: 5px; background: #fff; color: #b3443a; font-size: 10px; font-weight: 700; cursor: pointer; }
+.demo-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 10px; padding-top: 9px; border-top: 1px dashed #e2e9e5; }
+.demo-strip span { color: #7b8b85; font-size: 10px; font-weight: 800; }
+.demo-strip button { height: 23px; padding: 0 8px; border: 1px solid #d5e1da; border-radius: 5px; background: #fff; color: #3c5a51; font-size: 10.5px; font-weight: 700; cursor: pointer; }
+.demo-strip button:hover { border-color: var(--color-accent); color: var(--color-accent); }
 
 .playbar { position: absolute; bottom: 12px; left: 12px; right: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px; border: 1px solid #e2e9e5; border-radius: 9px; background: #ffffffF2; box-shadow: 0 6px 18px #16231f10; }
 .playbar button { height: 30px; padding: 0 10px; border: 1px solid #d5e1da; border-radius: 6px; background: #fff; color: #2d433c; font-size: 11px; font-weight: 750; cursor: pointer; }
@@ -663,7 +1022,8 @@ watch(
 @media (max-width: 720px) {
   .scene-cards { grid-template-columns: repeat(2, 1fr); }
   .scene-host { height: 380px; }
-  .palette { position: static; margin: 0 12px 8px; max-width: none; }
+  .free-tools { position: static; width: auto; max-width: none; margin: 0 12px 8px; pointer-events: auto; }
+  .drawer { max-height: 260px; }
   .library-head, .section-heading { flex-direction: column; align-items: start; gap: 8px; }
   .force-list { grid-template-columns: 1fr; }
 }

@@ -26,6 +26,55 @@ const BOARD_TOP = 0.46
 
 const deg = d => (d * Math.PI) / 180
 
+
+/* ------------------------------------------------------------ 矢量箭头 */
+
+/** 用「圆柱杆 + 圆锥头」拼一支箭头：既能改长度也能改朝向，不用每帧新建对象 */
+function makeArrow(color) {
+  const material = new THREE.MeshStandardMaterial({ color, roughness: 0.5 })
+  const group = new THREE.Group()
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 1, 8), material)
+  const head = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.3, 12), material)
+  group.add(shaft, head)
+  group.userData = { shaft, head }
+  return group
+}
+
+const HEAD_LEN = 0.3
+
+function aimArrow(group, origin, dir, length) {
+  const len = Math.max(0.3, length)
+  const shaftLen = Math.max(0.04, len - HEAD_LEN)
+  const { shaft, head } = group.userData
+  shaft.scale.y = shaftLen
+  shaft.position.y = shaftLen / 2
+  head.position.y = shaftLen + HEAD_LEN / 2
+  group.position.copy(origin)
+  const d = new THREE.Vector3(dir[0], dir[1], dir[2])
+  if (d.lengthSq() < 1e-8) return
+  group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize())
+}
+
+/** 两点的线段：几何预分配，只改 positions */
+function makeSegment(color) {
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3))
+  const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color }))
+  line.frustumCulled = false
+  return line
+}
+
+function setSegment(line, from, to) {
+  const array = line.geometry.attributes.position.array
+  array[0] = from.x
+  array[1] = from.y
+  array[2] = from.z
+  array[3] = to.x
+  array[4] = to.y
+  array[5] = to.z
+  line.geometry.attributes.position.needsUpdate = true
+}
+
 /* ------------------------------------------------------------------ 场景定义 */
 
 export const SCENES = [
@@ -366,6 +415,134 @@ export const SCENES = [
       h.board.position.set(s.s2, BOARD_TOP - 0.11, 0)
       h.block.position.set(BOARD_START + s.s1, BOARD_TOP + BLOCK_HALF, 0)
     }
+  },
+
+  {
+    id: 'forces',
+    icon: '⇗',
+    title: '力的合成',
+    topic: '平行四边形定则',
+    description: '两个共点力按平行四边形定则合成：改变大小与夹角，看合力怎么变——同向最大、反向最小。',
+    params: ['f1', 'f2', 'between'],
+    defaultView: 'front',
+    model: MODELS.forces,
+    mount(kit) {
+      kit.ground()
+      const origin = new THREE.Mesh(new THREE.SphereGeometry(0.11, 16, 12), new THREE.MeshStandardMaterial({ color: '#2d433c' }))
+      origin.position.set(0, 1.9, 0)
+      const a1 = makeArrow('#317b96')
+      const a2 = makeArrow('#df8d57')
+      const af = makeArrow('#df654f')
+      const g1 = makeSegment('#b7c8c1')
+      const g2 = makeSegment('#b7c8c1')
+      kit.root.add(origin, a1, a2, af, g1, g2)
+      return { origin, a1, a2, af, g1, g2 }
+    },
+    update(h, p, t, s) {
+      const scale = 0.2
+      const o = h.origin.position
+      const v1 = new THREE.Vector3(p.f1 * scale, 0, 0)
+      const v2 = new THREE.Vector3(p.f2 * scale * Math.cos(s.theta), p.f2 * scale * Math.sin(s.theta), 0)
+      const vf = v1.clone().add(v2)
+      aimArrow(h.a1, o, [1, 0, 0], v1.length())
+      aimArrow(h.a2, o, [Math.cos(s.theta), Math.sin(s.theta), 0], v2.length())
+      aimArrow(h.af, o, [vf.x, vf.y, 0], vf.length())
+      // 平行四边形的另外两条边
+      setSegment(h.g1, o.clone().add(v1), o.clone().add(vf))
+      setSegment(h.g2, o.clone().add(v2), o.clone().add(vf))
+    }
+  },
+
+  {
+    id: 'friction',
+    icon: '▤',
+    title: '摩擦力',
+    topic: '静摩擦与滑动摩擦',
+    description: '拉力从零慢慢增大：静摩擦跟着变大，直到超过最大静摩擦物块才动，摩擦力随即变成滑动摩擦。',
+    params: ['mass', 'friction', 'force'],
+    model: MODELS.friction,
+    mount(kit) {
+      kit.ground()
+      const track = kit.box(7.4, 0.14, 1.2, '#b5c7bf', '轨道')
+      track.position.y = 0.07
+      const block = kit.block('#0f766e', '物块')
+      const rope = makeSegment('#8a9a94')
+      const pin = kit.cylinder(0.09, 0.5, '#7f8f89', '固定点')
+      pin.position.set(3.4, 0.25, 0)
+      kit.root.add(rope)
+      return { track, block, rope, pin }
+    },
+    update(h, p, t, s) {
+      const y = 0.14 + BLOCK_HALF
+      const x = -2.6 + s.s
+      h.block.position.set(x, y, 0)
+      setSegment(h.rope, new THREE.Vector3(x + 0.41, y, 0), new THREE.Vector3(3.4, 0.5, 0))
+    }
+  },
+
+  {
+    id: 'elevator',
+    icon: '⇕',
+    title: '超重与失重',
+    topic: '牛顿运动定律的应用',
+    description: '电梯加速上升时体重计读数变大（超重），减速上升时读数变小（失重）；重力本身始终没变。',
+    params: ['mass', 'accel'],
+    model: MODELS.elevator,
+    mount(kit) {
+      kit.ground()
+      const shaftL = kit.box(0.1, 7, 0.1, '#c3d3cb', '井道')
+      shaftL.position.set(-1.35, 3.5, 0)
+      const shaftR = kit.box(0.1, 7, 0.1, '#c3d3cb', '井道')
+      shaftR.position.set(1.35, 3.5, 0)
+      const top = kit.box(2.8, 0.1, 0.1, '#c3d3cb', '井道')
+      top.position.set(0, 7, 0)
+      const car = new THREE.Group()
+      car.userData.label = '电梯轿厢'
+      const floor = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.1, 0.9), new THREE.MeshStandardMaterial({ color: '#8fa8a0' }))
+      floor.position.y = 0.05
+      floor.castShadow = true
+      floor.receiveShadow = true
+      const wallL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.5, 0.9), new THREE.MeshStandardMaterial({ color: '#b9cbc3' }))
+      wallL.position.set(-1.06, 0.75, 0)
+      const wallR = wallL.clone()
+      wallR.position.x = 1.06
+      car.add(floor, wallL, wallR)
+      car.position.y = 0.1
+      kit.root.add(car)
+      const block = kit.block('#0f766e', '乘客')
+      return { car, block }
+    },
+    update(h, p, t, s) {
+      h.car.position.y = 0.1 + s.y
+      // 人站在轿厢地板上
+      h.block.position.set(0, 0.1 + s.y + 0.1 + BLOCK_HALF, 0)
+    }
+  },
+
+  {
+    id: 'loop',
+    icon: '◍',
+    title: '竖直圆周',
+    topic: '向心力与临界速度',
+    description: '小球沿竖直圆轨道内侧运动：最高点速度够大才能通过，不够就在最高点脱离轨道。',
+    params: ['mass', 'radius', 'vTop'],
+    defaultView: 'front',
+    model: MODELS.loop,
+    mount(kit) {
+      kit.ground()
+      const ring = kit.torus(1, 0.07, '#94aaa1', '圆轨道')
+      ring.position.set(0, 2, 0)
+      const ball = kit.ball('#df8d57', '小球')
+      return { ring, ball }
+    },
+    refresh(h, p) {
+      h.ring.position.y = p.radius
+      h.ring.scale.set(p.radius, p.radius, 1)
+    },
+    update(h, p, t, s) {
+      h.ring.position.y = p.radius
+      h.ball.position.set(s.x, s.y, 0)
+    }
   }
 ]
 
@@ -399,7 +576,8 @@ export const SCENE_BY_ID = Object.fromEntries(SCENES.map(s => [s.id, s]))
 export const DEFAULT_PARAMS = {
   mass: 2, friction: 0.2, force: 12, angle: 30, height: 4, speed: 8,
   launchAngle: 38, springK: 24, amplitude: 1.2, length: 2, theta: 20,
-  m1: 2, m2: 4, radius: 2, omega: 1.5, beltSpeed: 4, direction: 0
+  m1: 2, m2: 4, radius: 2, omega: 1.5, beltSpeed: 4, direction: 0,
+  f1: 8, f2: 6, between: 60, accel: 3, vTop: 6
 }
 
 export { G, BALL_R, ENERGY_ANGLE }

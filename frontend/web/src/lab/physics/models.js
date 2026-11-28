@@ -493,6 +493,226 @@ export const MODELS = {
   },
 
   /* -------------------------------------------------------------- 传送带 */
+  /* ------------------------------------------------- 力的合成与分解 */
+  forces: {
+    duration() {
+      return 2.6
+    },
+    compute(p) {
+      const theta = rad(p.between)
+      const F = Math.sqrt(p.f1 * p.f1 + p.f2 * p.f2 + 2 * p.f1 * p.f2 * Math.cos(theta))
+      // 合力相对 F1 的偏角
+      const phi = Math.atan2(p.f2 * Math.sin(theta), p.f1 + p.f2 * Math.cos(theta))
+      const sameDir = p.f1 + p.f2
+      const opposite = Math.abs(p.f1 - p.f2)
+      return {
+        summary: '两个共点力合成一个合力，遵循平行四边形定则。',
+        motion: `两分力夹角 ${p.between}°，合力大小 ${fmt(F)} N，与 F₁ 的夹角 ${fmt((phi * 180) / Math.PI)}°。`,
+        equationTitle: '平行四边形定则',
+        equations: ['F = √(F₁² + F₂² + 2F₁F₂cosθ)', `θ = 0° 时 F = ${fmt(sameDir)} N（同向最大）`, `θ = 180° 时 F = ${fmt(opposite)} N（反向最小）`],
+        conclusion: `F合 = ${fmt(F)} N`,
+        cards: [card('合力 F', F, 'N'), card('偏角 φ', (phi * 180) / Math.PI, '°'), card('F₁', p.f1, 'N'), card('F₂', p.f2, 'N')],
+        forces: [
+          { name: '分力 F₁', color: '#317b96', dir: [1, 0, 0], length: 1, note: '沿水平方向' },
+          { name: '分力 F₂', color: '#df8d57', dir: [Math.cos(theta), 0, -Math.sin(theta)], length: 1, note: `与 F₁ 夹角 ${p.between}°` },
+          { name: '合力 F', color: '#df654f', dir: [Math.cos(phi), 0, -Math.sin(phi)], length: 1, note: '平行四边形的对角线' }
+        ],
+        assumption: '两力作用在同一点（共点力），只改变大小与夹角，不涉及具体物体运动。'
+      }
+    },
+    state(p) {
+      const theta = rad(p.between)
+      const F = Math.sqrt(p.f1 * p.f1 + p.f2 * p.f2 + 2 * p.f1 * p.f2 * Math.cos(theta))
+      const phi = Math.atan2(p.f2 * Math.sin(theta), p.f1 + p.f2 * Math.cos(theta))
+      return { F, phi, theta, done: false }
+    },
+    readouts(p, st) {
+      return [
+        { label: '分力 F₁', value: fmt(p.f1), unit: 'N' },
+        { label: '分力 F₂', value: fmt(p.f2), unit: 'N' },
+        { label: '夹角 θ', value: fmt(p.between), unit: '°' },
+        { label: '合力 F', value: fmt(st.F), unit: 'N' }
+      ]
+    }
+  },
+
+  /* ------------------------------------------------------ 摩擦力临界 */
+  friction: {
+    duration(p) {
+      const tRamp = 2
+      const fMax = p.friction * p.mass * G
+      if (p.force <= fMax) return tRamp
+      const a = (p.force - fMax) / p.mass
+      const travel = timeToTravel(4.2, a)
+      return tRamp + (Number.isFinite(travel) ? Math.min(travel, 2) : 0)
+    },
+    compute(p) {
+      const N = p.mass * G
+      const fMax = p.friction * N
+      const slides = p.force > fMax
+      const a = slides ? (p.force - fMax) / p.mass : 0
+      return {
+        summary: slides ? '外力超过最大静摩擦，物块开始滑动，摩擦力变成滑动摩擦。' : '外力还没超过最大静摩擦，物块静止不动，此时的摩擦力是静摩擦。',
+        motion: slides
+          ? `拉力 ${fmt(p.force)} N > 最大静摩擦 ${fmt(fMax)} N，合力 ${fmt(p.force - fMax)} N，加速度 ${fmt(a)} m/s²。`
+          : `拉力 ${fmt(p.force)} N ≤ 最大静摩擦 ${fmt(fMax)} N，静摩擦等于拉力，合力为零。`,
+        equationTitle: '静摩擦与滑动摩擦',
+        equations: ['f静 = F外（静止时，随外力增大）', 'f max = μN = μmg', 'f滑 = μN（滑动后基本不变）'],
+        conclusion: slides ? `已滑动，f = ${fmt(fMax)} N` : `保持静止，f = ${fmt(Math.min(p.force, fMax))} N`,
+        cards: [card('最大静摩擦', fMax, 'N'), card('当前摩擦力', slides ? fMax : p.force, 'N'), card('支持力 N', N, 'N'), card('加速度', a, 'm/s²')],
+        forces: [
+          { name: '拉力 F', color: '#df8d57', dir: [1, 0, 0], length: 1, note: '水平向右' },
+          { name: '摩擦力 f', color: '#39a27d', dir: [-1, 0, 0], length: 1, note: '与相对运动趋势相反' },
+          { name: '支持力 N', color: '#4387c8', dir: [0, 1, 0], length: 0.7, note: '竖直向上' },
+          { name: '重力 mg', color: '#df654f', dir: [0, -1, 0], length: 0.85, note: '竖直向下' }
+        ],
+        assumption: '把最大静摩擦力近似取为 μN（教材常用简化）。拉升过程中外力随时间线性增大。'
+      }
+    },
+    state(p, t) {
+      const N = p.mass * G
+      const fMax = p.friction * N
+      const tRamp = 2
+      const F = p.force * Math.min(1, t / tRamp)
+      const slides = F > fMax
+      const f = slides ? fMax : F
+      // 超过临界后从那一刻开始匀加速
+      const tc = slides ? (fMax / p.force) * tRamp : Infinity
+      const dt = slides ? Math.max(0, t - tc) : 0
+      const a = slides ? (p.force - fMax) / p.mass : 0
+      const s = Math.min(4.2, 0.5 * a * dt * dt)
+      const v = Math.min(Math.sqrt(2 * a * 4.2), a * dt)
+      return { F, f, N, a, s, v, slides, fMax, tc, done: s >= 4.2 }
+    },
+    readouts(p, st) {
+      return [
+        { label: '拉力 F', value: fmt(st.F), unit: 'N' },
+        { label: '摩擦力 f', value: fmt(st.f), unit: 'N' },
+        { label: '位移 s', value: fmt(st.s), unit: 'm' },
+        { label: '状态', value: st.slides ? '滑动' : '静止', unit: '' }
+      ]
+    }
+  },
+
+  /* ------------------------------------------------------ 超重与失重 */
+  elevator: {
+    duration() {
+      return 3.4
+    },
+    compute(p) {
+      const aMag = Math.min(p.accel, G)
+      const over = p.mass * (G + aMag)
+      const under = Math.max(0, p.mass * (G - aMag))
+      return {
+        summary: '电梯先加速上升、再匀速、最后减速上升，体重计读数随之变化。',
+        motion: `加速阶段读数 ${fmt(over)} N（超重），匀速阶段 ${fmt(p.mass * G)} N（正常），减速阶段 ${fmt(under)} N（失重）。`,
+        equationTitle: '支持力与加速度的关系',
+        equations: ['N = m(g + a)（a 向上为正）', 'a > 0 → N > mg，超重', 'a < 0 → N < mg，失重', 'a = −g → N = 0，完全失重'],
+        conclusion: `加速时 N = ${fmt(over)} N，减速时 N = ${fmt(under)} N`,
+        cards: [card('重力 mg', p.mass * G, 'N'), card('超重读数', over, 'N'), card('失重读数', under, 'N'), card('加速度', aMag, 'm/s²')],
+        forces: [
+          { name: '支持力 N', color: '#4387c8', dir: [0, 1, 0], length: 1, note: '体重计/地板给人的力' },
+          { name: '重力 mg', color: '#df654f', dir: [0, -1, 0], length: 0.85, note: '始终不变' }
+        ],
+        assumption: '只讨论竖直方向的视重变化；加速度大小在加速与减速阶段相同。'
+      }
+    },
+    state(p, t) {
+      const aMag = Math.min(p.accel, G)
+      const t1 = 1.2
+      const t2 = t1 + 1
+      let y, v, a, phase
+      if (t < t1) {
+        a = aMag
+        v = aMag * t
+        y = 0.5 * aMag * t * t
+        phase = 'accelerating'
+      } else if (t < t2) {
+        a = 0
+        v = aMag * t1
+        y = 0.5 * aMag * t1 * t1 + v * (t - t1)
+        phase = 'uniform'
+      } else {
+        const dt = Math.min(t - t2, t1)
+        a = -aMag
+        v = aMag * t1 - aMag * dt
+        y = 0.5 * aMag * t1 * t1 + aMag * t1 * (t2 - t1) + aMag * t1 * dt - 0.5 * aMag * dt * dt
+        phase = 'decelerating'
+      }
+      const N = Math.max(0, p.mass * (G + a))
+      return { y, v, a, N, phase, done: t >= t1 * 2 + 1 }
+    },
+    readouts(p, st) {
+      const label = st.phase === 'accelerating' ? '超重' : st.phase === 'decelerating' ? '失重' : '正常'
+      return [
+        { label: '电梯加速度', value: fmt(st.a), unit: 'm/s²' },
+        { label: '支持力 N', value: fmt(st.N), unit: 'N' },
+        { label: '重力 mg', value: fmt(p.mass * G), unit: 'N' },
+        { label: '状态', value: label, unit: '' }
+      ]
+    }
+  },
+
+  /* ------------------------------------------------ 竖直面内圆周运动 */
+  loop: {
+    duration(p) {
+      const vc = Math.sqrt(G * p.radius)
+      if (p.vTop >= vc) {
+        const circumference = 2 * Math.PI * p.radius
+        return circumference / Math.max(p.vTop, 1) * 1.35
+      }
+      // 在最高点脱离，之后做平抛
+      return Math.sqrt((2 * (2 * p.radius)) / G) + 0.6
+    },
+    compute(p) {
+      const vc = Math.sqrt(G * p.radius)
+      const passes = p.vTop >= vc
+      return {
+        summary: '小球在竖直平面内的圆轨道内侧运动，最高点是最容易脱离的位置。',
+        motion: passes
+          ? `最高点速度 ${fmt(p.vTop)} m/s ≥ 临界速度 ${fmt(vc)} m/s，小球能通过最高点。`
+          : `最高点速度 ${fmt(p.vTop)} m/s < 临界速度 ${fmt(vc)} m/s，向心力不足，小球在最高点脱离轨道。`,
+        equationTitle: '最高点临界条件',
+        equations: ['mg + N = mv²/r（最高点）', 'N = 0 时临界：v = √(gr)', '轻杆可支撑：v ≥ 0 即可通过'],
+        conclusion: passes ? `能通过，临界速度 √(gr) = ${fmt(vc)} m/s` : `不能通过，需 v ≥ ${fmt(vc)} m/s`,
+        cards: [card('临界速度', vc, 'm/s'), card('最高点速度', p.vTop, 'm/s'), card('最高点向心力', (p.mass * p.vTop * p.vTop) / p.radius, 'N'), card('重力 mg', p.mass * G, 'N')],
+        forces: [
+          { name: '重力 mg', color: '#df654f', dir: [0, -1, 0], length: 0.85, note: '始终竖直向下' },
+          { name: '轨道弹力 N', color: '#4387c8', dir: [0, -1, 0], length: 0.7, note: '指向圆心' }
+        ],
+        assumption: '圆轨道内侧（相当于轻绳模型）；忽略摩擦，临界速度由 N=0 推出。'
+      }
+    },
+    state(p, t) {
+      const vc = Math.sqrt(G * p.radius)
+      const passes = p.vTop >= vc
+      const r = p.radius
+      if (passes) {
+        // 位置按匀速近似（教学动画），速度按能量守恒修正
+        const omega = p.vTop / r
+        const ang = omega * t // 从最高点起算
+        const y = r + r * Math.cos(ang) // 圆心在 y=r
+        const x = r * Math.sin(ang)
+        const v = Math.sqrt(p.vTop * p.vTop + 2 * G * r * (1 - Math.cos(ang)))
+        return { x, y, ang, v, a: (v * v) / r, passes, done: false }
+      }
+      // 最高点脱离：做平抛
+      const y0 = 2 * r
+      const x = p.vTop * t
+      const y = Math.max(0, y0 - 0.5 * G * t * t)
+      const vy = -G * t
+      return { x, y, ang: 0, v: Math.hypot(p.vTop, vy), a: G, passes, done: y <= 0 }
+    },
+    readouts(p, st) {
+      return [
+        { label: '速度 v', value: fmt(st.v), unit: 'm/s' },
+        { label: '向心加速度', value: fmt(st.a), unit: 'm/s²' },
+        { label: '临界速度', value: fmt(Math.sqrt(G * p.radius)), unit: 'm/s' },
+        { label: '状态', value: st.passes ? '通过最高点' : '已脱离轨道', unit: '' }
+      ]
+    }
+  },
+
   conveyor: {
     duration(p) {
       const tSync = p.beltSpeed / (p.friction * G)
