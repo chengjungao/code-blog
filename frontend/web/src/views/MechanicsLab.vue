@@ -52,6 +52,8 @@
             <button class="tool" :class="{ on: linkMode }" @click="toggleLinkMode">{{ linkMode ? '✓ 结束连接' : '连接器材' }}</button>
             <button class="tool" @click="undoFree">撤销</button>
             <button class="tool" @click="clearFree">清空</button>
+            <button class="tool" @click="saveRig">保存方案</button>
+            <button class="tool" :disabled="!rigMeta" @click="loadRig">读取{{ rigMeta ? `（${rigMeta.count} 件）` : '' }}</button>
           </div>
 
           <div v-if="drawerOpen" class="drawer">
@@ -609,6 +611,62 @@ function clearFree() {
   selectHandle(null)
   linkRows.value = []
   linkPending.value = null
+}
+
+/* --------------------------------------------------------- 方案保存/读取 */
+
+/** 存本机浏览器：老师把台子搭好存一次，下次上课点「读取」就回来了 */
+const RIG_KEY = 'mechanics-lab/free-rig'
+const rigMeta = ref(readRigMeta())
+
+function readRigMeta() {
+  if (typeof localStorage === 'undefined') return null
+  try {
+    const snap = JSON.parse(localStorage.getItem(RIG_KEY) || 'null')
+    return snap?.parts ? { count: snap.parts.length, links: snap.links?.length || 0 } : null
+  } catch {
+    return null
+  }
+}
+
+function saveRig() {
+  if (!world?.snapshot) return
+  const snap = world.snapshot()
+  if (!snap.parts.length) {
+    linkTip.value = '场地还是空的，先放几件器材再存'
+    return
+  }
+  try {
+    localStorage.setItem(RIG_KEY, JSON.stringify(snap))
+    rigMeta.value = { count: snap.parts.length, links: snap.links.length }
+    linkTip.value = `已存下 ${snap.parts.length} 件器材、${snap.links.length} 条连接（就在这台机器的浏览器里）`
+  } catch {
+    linkTip.value = '保存失败：浏览器不允许写本地存储'
+  }
+}
+
+function loadRig() {
+  if (!world?.restore) return
+  let snap = null
+  try {
+    snap = JSON.parse(localStorage.getItem(RIG_KEY) || 'null')
+  } catch {
+    snap = null
+  }
+  if (!snap) {
+    linkTip.value = '本机还没有保存过方案'
+    return
+  }
+  const out = world.restore(snap)
+  if (out.error) {
+    linkTip.value = out.error
+    return
+  }
+  freeCount = 0
+  selectHandle(null)
+  refreshLinks()
+  muValue.value = world.friction
+  linkTip.value = `读回 ${out.count} 件器材，点播放就能跑`
 }
 
 function loadDemo(id) {

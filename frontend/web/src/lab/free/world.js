@@ -907,6 +907,113 @@ export function createFreeWorld({ kit, root, onEvent }) {
       if (handle) handle.beltSpeed = speed
     },
 
+    /* -------------------------------------------------------- 方案存取 */
+
+    /**
+     * 把当前搭建存成纯数据（只含数组/数字/字符串，可以直接 JSON.stringify 进 localStorage）。
+     * 存的是「位姿 + 参数 + 连接」，不是物理对象本身：读回来时按保存的顺序重搭一遍，
+     * 所以固连的质量合并、绳长这些都是从几何重新推出来的，不会出现存了一半的中间态。
+     */
+    snapshot() {
+      const idx = handle => (handle ? handles.indexOf(handle) : -1)
+      const num = v => (Number.isFinite(v) ? Math.round(v * 1e5) / 1e5 : null)
+      const arr = v => (v ? [num(v.x), num(v.y), num(v.z)] : null)
+      return {
+        version: 1,
+        friction: num(frictionMu),
+        parts: handles.map(handle => ({
+          partId: handle.partId,
+          label: handle.label,
+          pos: arr(handle.body.position),
+          quat: [num(handle.body.quaternion.x), num(handle.body.quaternion.y), num(handle.body.quaternion.z), num(handle.body.quaternion.w)],
+          mass: num(api.massOf(handle)),
+          angle: handle.opts?.angle ?? null,
+          beltSpeed: handle.beltSpeed ?? null,
+          launch: handle.launch ? { speed: num(handle.launch.speed), angle: num(handle.launch.angle) } : null,
+          support: idx(handle.support)
+        })),
+        links: links.map(link => ({
+          type: link.type,
+          a: idx(link.a),
+          b: idx(link.b),
+          pulley: idx(link.pulley),
+          length: num(link.length),
+          addedMass: num(link.addedMass)
+        }))
+      }
+    },
+
+    /** 读回 snapshot()：清空后重搭，最后把位姿按保存值钉一遍 */
+    restore(snapshot) {
+      if (!snapshot || !Array.isArray(snapshot.parts)) return { error: '方案数据不完整' }
+      api.clear()
+
+      const made = []
+      for (const item of snapshot.parts) {
+        const pos = item.pos || []
+        const handle = api.addPart(item.partId, { x: pos[0] ?? 0, y: pos[1] ?? 0, z: pos[2] ?? 0 })
+        if (!handle) continue
+        // 斜面倾角要按保存值重建形状，否则后面贴面算出来的高度是旧角度的
+        if (item.angle != null) api.setAngle(handle, item.angle)
+        if (item.beltSpeed != null) api.setBeltSpeed(handle, item.beltSpeed)
+        made.push(handle)
+      }
+      const at = index => (Number.isInteger(index) && index >= 0 ? made[index] || null : null)
+
+      // 先把位姿摆成保存的样子，再重放连接：固连的偏移、绳长都是从这份几何推出来的
+      for (let i = 0; i < made.length; i++) api.xform(made[i], snapshot.parts[i])
+
+      for (const link of snapshot.links || []) {
+        const a = at(link.a)
+        const b = at(link.b)
+        if (!a) continue
+        if (link.type === 'hinge') api.pin(a)
+        else if (link.type === 'weld') api.weld(b, a)
+        else if (link.type === 'pulleyRope') {
+          const pulley = at(link.pulley)
+          if (b && pulley) api.createPulleyRope(pulley, a, b)
+        } else if (b) api.connect(link.type, a, b)
+      }
+
+      // 重放过程里贴合/固连会把器材挪一点，最后一次全部按保存值对齐
+      for (let i = 0; i < made.length; i++) api.xform(made[i], snapshot.parts[i])
+      // 「站在谁身上」记回来，读回方案后改斜面倾角，上面的物块才会跟着重贴
+      for (let i = 0; i < made.length; i++) made[i].support = at(snapshot.parts[i].support)
+      // 质量放在最后设：固连已经把质量并进主机了，这里调的是「这件器材本身多少 kg」
+      for (let i = 0; i < made.length; i++) {
+        const mass = snapshot.parts[i].mass
+        if (mass && made[i].body.type === CANNON.Body.DYNAMIC) api.setMass(made[i], mass)
+      }
+      if (snapshot.friction != null) api.setFriction(snapshot.friction)
+
+      api.sync()
+      return { count: made.length }
+    },
+
+    /**
+     * 把一件器材钉到指定位姿：位置、朝向、初速度都用保存值。
+     * spawn 一起改，这样「重置」回到的是这份方案本身，而不是加器材时的默认位置。
+     */
+    xform(handle, item) {
+      if (!handle || !item) return
+      const pos = item.pos || [0, handle.offsetY, 0]
+      const quat = item.quat || [0, 0, 0, 1]
+      handle.body.position.set(pos[0], pos[1], pos[2])
+      handle.body.quaternion.set(quat[0], quat[1], quat[2], quat[3])
+      handle.body.velocity.setZero()
+      handle.body.angularVelocity.setZero()
+      handle.body.aabbNeedsUpdate = true
+      handle.body.wakeUp()
+      handle.lastVelocity.setZero()
+      handle.accel.setZero()
+      handle.spawn.position.copy(handle.body.position)
+      handle.spawn.quaternion.copy(handle.body.quaternion)
+      if (handle.rotLock) handle.rotLock.copy(handle.body.quaternion)
+      handle.support = null
+      handle.launch = item.launch ? { speed: item.launch.speed, angle: item.launch.angle } : null
+      api.sync(handle)
+    },
+
     /* ---------------------------------------------------------- 约束求解 */
 
     step(dt) {
