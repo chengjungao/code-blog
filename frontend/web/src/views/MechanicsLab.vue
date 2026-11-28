@@ -115,6 +115,22 @@
                 />
               </label>
               <p v-if="!selectedEditable.length" class="empty">这件器材没有可调参数。</p>
+
+              <div v-if="canLaunch" class="launch-box">
+                <div class="launch-head">
+                  <b>初速度</b>
+                  <button class="mini" @click="fireSelected">发射</button>
+                </div>
+                <label class="slider">
+                  <span>v₀ <b>{{ launchSpeed }} m/s</b></span>
+                  <input v-model.number="launchSpeed" type="range" min="0" max="10" step="0.5" />
+                </label>
+                <label class="slider">
+                  <span>仰角 <b>{{ launchAngle }}°</b></span>
+                  <input v-model.number="launchAngle" type="range" min="-30" max="90" step="5" />
+                </label>
+                <p class="fric-note">沿 +x 方向抛出，0° 为水平。<b>重置</b>会用同一个初速度再抛一次。</p>
+              </div>
             </template>
             <label class="slider">
               <span>水平外力 F <b>{{ params.force }} N</b></span>
@@ -127,6 +143,13 @@
               <span>施力方向 <b>{{ params.direction }}°</b></span>
               <input v-model.number="params.direction" type="range" min="0" max="360" step="5" />
             </label>
+            <label class="slider">
+              <span>摩擦系数 μ <b>{{ muValue.toFixed(2) }}</b></span>
+              <input :value="muValue" type="range" min="0.05" max="0.9" step="0.05" @input="onFriction" />
+            </label>
+            <p class="fric-note">
+              地面与器材之间同一档 μ：斜面下滑临界角 arctan μ ≈ {{ criticalAngle }}°；平地推物块要 F > μmg。
+            </p>
           </template>
 
           <template v-else>
@@ -199,8 +222,9 @@
       <div class="analysis-grid">
         <div class="info-card">
           <h3>当前研究对象受力</h3>
+          <p v-if="!shownForces.length" class="empty">选一件器材，这里会列出它此刻受到的每一个力（引擎实测值）。</p>
           <div class="force-list">
-            <span v-for="item in resolvedForces" :key="item.name">
+            <span v-for="item in shownForces" :key="item.name">
               <i :style="{ background: item.color }"></i>
               <span>{{ item.name }}<small>{{ item.note }}</small></span>
             </span>
@@ -290,15 +314,29 @@ const linkTip = ref('')
 const selectedHandle = shallowRef(null)
 /** 连接列表的快照：world.links 是普通数组，靠这里同步给模板 */
 const linkRows = ref([])
+/** 选中器材的真实受力（每 120 ms 与读数一起刷新） */
+const forceRows = ref([])
+/** 给器材的初速度：speed 沿 +x，angle 为仰角 */
+const launchSpeed = ref(3)
+const launchAngle = ref(0)
+const muValue = ref(0.4)
 
 const linkToolMeta = computed(() => (linkTool.value ? LINK_BY_ID[linkTool.value] : null))
 
 const selectedEditable = computed(() => selectedHandle.value?.part?.editable || [])
 
-/** 静摩擦上限 μmg（地面 μ=0.45）：外力低于它，物体根本推不动 */
+/** 只有会动的器材能发射：静置装置固然不行，固连件的质量也已经并进主机了 */
+const canLaunch = computed(() => {
+  const handle = selectedHandle.value
+  return !!handle && !handle.part?.static && handle.body.mass > 0
+})
+
+/** 静摩擦上限 μmg：外力低于它，物体根本推不动 */
 const staticLimit = computed(() => {
-  if (!world || !selectedHandle.value) return 0
-  return Math.round((world.staticFrictionOf?.(selectedHandle.value) ?? 0) * 10) / 10
+  const handle = selectedHandle.value
+  const mu = muValue.value // 读一下 μ，滑块一动这个上限就跟着重算
+  if (!world || !handle || !mu) return 0
+  return Math.round((world.staticFrictionOf?.(handle) ?? 0) * 10) / 10
 })
 
 /** 每个场景「研究对象」在 handles 里的键，用于画受力箭头、轨迹与聚焦 */
@@ -312,11 +350,13 @@ const ANCHOR_KEY = {
 /** 自由搭建没有固定公式，给一份说明型结论，避免右侧与下方出现空白 */
 const FREE_RESULT = {
   summary: '自由搭建：器材受真实重力，会落地、堆叠、碰撞；器材之间可以贴合、固连，也可以用绳、杆、弹簧、铰链连起来。',
-  motion: '拖动器材摆位，松手后恢复动力学；拖到别的器材上会贴到那一面；选中器材后可用「水平外力」推它。',
+  motion: '拖动器材摆位，松手后恢复动力学；拖到别的器材上会贴到那一面；选中器材后可以施加水平外力、设定初速度，并直接看它的受力图。',
   equationTitle: '搭建与连接',
   equations: [
+    '受力：重力、支持力、摩擦力、绳张力都是引擎当步的实测值，可逐项对 N = mg、f = μN 核',
     '贴合：底面贴到另一件器材的表面上，斜面会让物块跟着倾斜',
-    '斜面：tanθ > μ 时下滑（μ≈0.4，临界角约 22°），小球则一直滚下',
+    '斜面：tanθ > μ 时下滑（临界角 arctan μ，随左侧滑块实时变化），小球则一直滚下',
+    '初速度：选中器材设 v₀ 与仰角，重置后用同一初速度再抛一次',
     '固连：贴合后质量合并成一个整体，加速度按整体算',
     '外力：F 要超过静摩擦上限 μmg 才推得动',
     '绳：只能拉不能推，两端距离 ≤ 绳长',
@@ -342,17 +382,18 @@ const result = computed(() => {
 
 /** 受力可能是静态数组，也可能是 (params, state) => 数组（弹簧弹力方向随位移变） */
 const resolvedForces = computed(() => {
-  if (isFree.value) {
-    const theta = (params.direction * Math.PI) / 180
-    return [
-      { name: '外力 F', color: '#df8d57', note: '沿施力方向，作用在选中器材上', dir: [Math.sin(theta), 0, Math.cos(theta)], length: Math.min(1.6, 0.35 + params.force / 60) },
-      { name: '重力 mg', color: '#df654f', note: '竖直向下', dir: [0, -1, 0], length: 0.8 }
-    ]
-  }
+  // 自由搭建不用公式推，受力全部来自引擎实测（见 forceRows）
+  if (isFree.value) return []
   const raw = result.value.forces
   const list = typeof raw === 'function' ? raw(params, currentState) : raw || []
   return list
 })
+
+/** 下方「受力」卡片：解析场景用公式给的图，自由搭建用引擎实测的真值 */
+const shownForces = computed(() => (isFree.value ? forceRows.value : resolvedForces.value))
+
+/** 斜面下滑的临界角 arctan μ：26° 配 μ=0.4 正好能演「差一点就滑」 */
+const criticalAngle = computed(() => Math.round((Math.atan(muValue.value) * 180) / Math.PI))
 
 const statusText = computed(() => {
   if (isFree.value) return playing.value ? '物理运行中' : '已暂停'
@@ -390,7 +431,11 @@ function loadScene(id) {
   linkTip.value = ''
   linkRows.value = []
 
-  if (id === 'free') world = createFreeWorld({ kit: s3d.kit, root: s3d.kit.root })
+  if (id === 'free') {
+    world = createFreeWorld({ kit: s3d.kit, root: s3d.kit.root })
+    // 换场景不丢用户调好的摩擦系数
+    world.setFriction(muValue.value)
+  }
   handles = next.mount(s3d.kit, params)
   next.refresh?.(handles, params)
 
@@ -496,6 +541,33 @@ function selectHandle(handle) {
   selectedHandle.value = handle
   selectedLabel.value = handle?.label || ''
   readings.value = handle ? world?.readout(handle) || [] : []
+  forceRows.value = forceRowsOf(handle)
+  // 换了器材，把初速度滑块调回它自己的设定
+  if (handle?.launch) {
+    launchSpeed.value = handle.launch.speed
+    launchAngle.value = handle.launch.angle
+  }
+}
+
+/** 引擎实测的受力 → 卡片行（名字 + 数值 + 颜色） */
+function forceRowsOf(handle) {
+  if (!world || !handle) return []
+  const list = world.forcesOf?.(handle) || []
+  return list.map(item => ({ name: item.name, color: item.color, note: `${item.mag.toFixed(1)} N` }))
+}
+
+/** 把当前 v₀ 与仰角给选中器材；重置时会自动再发一次 */
+function fireSelected() {
+  if (!selectedHandle.value || !world) return
+  world.setLaunch(selectedHandle.value, launchSpeed.value, launchAngle.value)
+  playing.value = true
+  selectHandle(selectedHandle.value)
+}
+
+function onFriction(event) {
+  muValue.value = Number(event.target.value)
+  world?.setFriction?.(muValue.value)
+  if (selectedHandle.value) selectHandle(selectedHandle.value)
 }
 
 function selectedValue(item) {
@@ -750,6 +822,7 @@ function advance(dt) {
     if (selectedHandle.value && now - lastFreeReadout > 120) {
       lastFreeReadout = now
       readings.value = world.readout(selectedHandle.value)
+      forceRows.value = forceRowsOf(selectedHandle.value)
     }
     return
   }
@@ -777,8 +850,16 @@ function renderFrame() {
   const current = scene.value
   const anchor = anchorObject()
 
-  if (showForces.value) s3d.drawForces(resolvedForces.value, anchor?.position)
-  else s3d.clearForces()
+  if (!showForces.value) {
+    s3d.clearForces()
+  } else if (isFree.value) {
+    // 自由搭建画的是引擎当步的真实受力，不是示意图
+    const holder = world?.forceAnchor?.(selectedHandle.value)
+    if (holder) s3d.drawForces(world.forceArrows(holder), holder.mesh?.position)
+    else s3d.clearForces()
+  } else {
+    s3d.drawForces(resolvedForces.value, anchor?.position)
+  }
 
   // 轨迹只对解析场景有意义；自由搭建有真实物理，轨迹会糊成一团
   if (showTrail.value && !isFree.value && anchor) {
@@ -1057,6 +1138,12 @@ watch(
 
 .empty { color: #8a9791; font-size: 11.5px; line-height: 1.6; }
 .fric-note { margin: -1px 0 7px; color: #9a7a4e; font-size: 11px; line-height: 1.5; }
+.launch-box { margin-top: 12px; padding: 9px 10px 10px; border: 1px dashed #cddcd5; border-radius: 9px; background: #f7fbf9; }
+.launch-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.launch-head b { color: #23413a; font-size: 12px; }
+.launch-head .mini { height: 22px; padding: 0 10px; border: 0; border-radius: 5px; background: #2f7d6a; color: #fff; font-size: 10.5px; font-weight: 700; cursor: pointer; }
+.launch-head .mini:hover { background: #256352; }
+.launch-box .fric-note { margin: 4px 0 0; }
 .table-scroll { max-height: 168px; overflow: auto; }
 .data-table { width: 100%; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; }
 .data-table th, .data-table td { padding: 5px 6px; border-bottom: 1px solid #eef2f0; text-align: right; white-space: nowrap; }

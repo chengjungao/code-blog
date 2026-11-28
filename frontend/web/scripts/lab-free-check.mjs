@@ -265,7 +265,7 @@ function run(world, seconds, onFrame, dt = 1 / 60) {
   const weak = pushFor(6)
   const strong = pushFor(12)
 
-  check('静摩擦上限：2 kg 物块 μmg ≈ 8.8 N', Math.abs(limit - 8.82) < 0.3, `${limit.toFixed(2)} N`)
+  check('静摩擦上限：2 kg 物块 μmg ≈ 7.8 N（地面与器材同一档 μ=0.4）', Math.abs(limit - 7.84) < 0.3, `${limit.toFixed(2)} N`)
 
   check('外力低于 μmg（6 N）推不动', weak < 0.05, `Δz=${weak.toFixed(3)} m`)
   check('外力高于 μmg（12 N）推得动', strong > 0.5, `Δz=${strong.toFixed(3)} m`)

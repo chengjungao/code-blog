@@ -23,9 +23,19 @@ const clamp = (v, min, max) => Math.min(max, Math.max(min, v))
 const FIXED_DT = 1 / 120
 const MAX_SUB_STEPS = 4
 
-/** 真实摩擦系数：地面 0.45、器材之间 0.4（都对应课本里"粗糙"那一档） */
-const GROUND_FRICTION = 0.45
-const BODY_FRICTION = 0.4
+/** 默认摩擦系数：地面与器材之间用同一档，UI 可以整体调（临界角 = arctan μ） */
+const DEFAULT_FRICTION = 0.4
+let frictionMu = DEFAULT_FRICTION
+
+/** 受力箭头的配色：与屏幕上读数列一一对应 */
+export const FORCE_COLORS = {
+  gravity: '#df654f',
+  normal: '#4f8f7a',
+  friction: '#e0a83c',
+  tension: '#7b6fa8',
+  force: '#df8d57',
+  net: '#3f7f8f'
+}
 
 const _pa = new CANNON.Vec3()
 const _pb = new CANNON.Vec3()
@@ -100,18 +110,16 @@ export function createFreeWorld({ kit, root, onEvent }) {
    */
   const CONTACT_POINTS = 4
   const frictionFor = mu => (mu * FIXED_DT) / CONTACT_POINTS
-  world.addContactMaterial(
-    new CANNON.ContactMaterial(bodyMaterial, groundMaterial, {
-      friction: frictionFor(GROUND_FRICTION),
-      restitution: 0.2
-    })
-  )
-  world.addContactMaterial(
-    new CANNON.ContactMaterial(bodyMaterial, bodyMaterial, {
-      friction: frictionFor(BODY_FRICTION),
-      restitution: 0.18
-    })
-  )
+  const groundContact = new CANNON.ContactMaterial(bodyMaterial, groundMaterial, {
+    friction: frictionFor(frictionMu),
+    restitution: 0.2
+  })
+  const bodyContact = new CANNON.ContactMaterial(bodyMaterial, bodyMaterial, {
+    friction: frictionFor(frictionMu),
+    restitution: 0.18
+  })
+  world.addContactMaterial(groundContact)
+  world.addContactMaterial(bodyContact)
 
   const ground = new CANNON.Body({ mass: 0, material: groundMaterial, shape: new CANNON.Plane() })
   ground.quaternion.setFromEuler(-Math.PI / 2, 0, 0)
@@ -134,6 +142,9 @@ export function createFreeWorld({ kit, root, onEvent }) {
   // 弹簧力必须每个物理子步都施一次：cannon 在子步结束会把 force 清零，
   // 只在外部 step 前施加的话，1/60 帧里的第二个子步就没有弹力了（弹力会凭空减半）。
   world.addEventListener('preStep', () => {
+    // 睡着的刚体不进窄相，接触方程一个都不会生成 —— 支持力读数会变成 0。
+    // 所以在看受力图时把这块器材按住唤醒（停止观察后自然重新入睡）。
+    if (probe && probe.body) probe.body.wakeUp()
     for (const link of links) {
       if (link.type === 'spring') applySpring(link)
     }
@@ -166,6 +177,8 @@ export function createFreeWorld({ kit, root, onEvent }) {
   let hovered = null
   let guide = null
   let lastStep = FIXED_DT
+  /** 正在观察受力的器材：见 preStep 里为什么必须把它叫醒 */
+  let probe = null
 
   /** 器材的「静置高度」：所有碰撞形状里最高的那个顶面，器材就从这个高度落到地面 */
   function restHeight(part) {
@@ -398,7 +411,9 @@ export function createFreeWorld({ kit, root, onEvent }) {
         selected = null
         push.target = null
         push.magnitude = 0
+        api.setForceProbe(null)
       }
+      if (probe === handle) api.setForceProbe(null)
       if (hovered === handle) api.hover(null)
     },
 
@@ -427,6 +442,8 @@ export function createFreeWorld({ kit, root, onEvent }) {
       rider.body.velocity.setZero()
       rider.body.angularVelocity.setZero()
       rider.body.wakeUp()
+      // 记住「站在谁身上」：斜面改倾角时要把它重新贴一次，不能悬在半空
+      rider.support = carrier
       return { spot }
     },
 
@@ -683,6 +700,8 @@ export function createFreeWorld({ kit, root, onEvent }) {
       push.target = null
       push.magnitude = 0
       api.highlight(handle)
+      // 选中即观察：选中件保持清醒，接触力才读得到真值
+      api.setForceProbe(handle)
     },
 
     /** 高亮框：连接模式下选中第一个器材时给个明确的视觉反馈 */
@@ -788,7 +807,49 @@ export function createFreeWorld({ kit, root, onEvent }) {
       if (!target) return 0
       const weld = links.find(item => item.type === 'weld' && item.b === target)
       const body = (weld ? weld.a : target).body
-      return GROUND_FRICTION * G * body.mass
+      return frictionMu * G * body.mass
+    },
+
+    /** 整体摩擦系数：地面与器材之间同时生效，临界角 = arctan μ */
+    setFriction(mu) {
+      frictionMu = clamp(mu, 0.05, 0.9)
+      groundContact.friction = frictionFor(frictionMu)
+      bodyContact.friction = frictionFor(frictionMu)
+      for (const handle of handles) handle.body.wakeUp()
+      return frictionMu
+    },
+
+    get friction() {
+      return frictionMu
+    },
+
+    /* -------------------------------------------------------- 初速度 */
+
+    /**
+     * 给器材一个初速度（speed 沿水平 +x，仰角 angleDeg 朝上）。
+     * 记在 handle.launch 上，重置时自动再给一次 —— 平抛、斜抛这类实验要能反复看。
+     */
+    setLaunch(handle, speed, angleDeg) {
+      if (!handle) return
+      handle.launch = { speed: Math.max(0, speed), angle: angleDeg }
+      api.launch(handle)
+    },
+
+    launch(handle) {
+      const item = handle || selected
+      if (!item) return
+      const launch = item.launch
+      if (!launch) return
+      const body = item.body
+      if (body.type !== CANNON.Body.DYNAMIC) return
+      const theta = (launch.angle * Math.PI) / 180
+      body.velocity.set(launch.speed * Math.cos(theta), launch.speed * Math.sin(theta), 0)
+      body.angularVelocity.setZero()
+      body.wakeUp()
+    },
+
+    clearLaunch(handle) {
+      if (handle) handle.launch = null
     },
 
     clearForce() {
@@ -836,6 +897,10 @@ export function createFreeWorld({ kit, root, onEvent }) {
       const group = handle.mesh
       if (group) group.rotation.z = -theta
       api.sync(handle)
+      // 倾角变了，站在它上面的器材要重新贴一次面
+      for (const rider of handles) {
+        if (rider.support === handle) api.placeOn(rider, handle)
+      }
     },
 
     setBeltSpeed(handle, speed) {
@@ -848,6 +913,9 @@ export function createFreeWorld({ kit, root, onEvent }) {
       const h = clamp(dt, 1 / 240, 0.05)
       lastStep = h
 
+      // 张力每步重新累加：一次 step 要扫 3 轮，各轮冲量相加才等于整步的力
+      for (const link of links) link.force = 0
+
       // 绳/杆/滑轮绳用冲量：先改速度再让 cannon 积分，不会与接触求解打架
       for (let pass = 0; pass < 3; pass++) {
         for (const link of links) {
@@ -856,7 +924,11 @@ export function createFreeWorld({ kit, root, onEvent }) {
         }
       }
 
-      world.step(FIXED_DT, h, MAX_SUB_STEPS)
+      // 自己定步，不用 cannon 的 (dt, elapsed, maxSubSteps) 形式：
+      // 那个循环里有「算超时就 break」的保护，慢机器上一帧只积 1 个子步、
+      // 物理时间比画面少一半 —— 实测表现为绳张力读数只有 mg 的一半。
+      const sub = Math.max(1, Math.min(Math.round(h / FIXED_DT), MAX_SUB_STEPS))
+      for (let i = 0; i < sub; i++) world.step(FIXED_DT)
       holdBelts()
       applyWelds()
       applyRotationLock()
@@ -956,6 +1028,108 @@ export function createFreeWorld({ kit, root, onEvent }) {
       link.mesh.quaternion.setFromUnitVectors(UP, dir.normalize())
     },
 
+    /* ---------------------------------------------------------- 真实受力 */
+
+    /**
+     * 把这块器材「此刻真实受到的力」拆出来：重力、支持力、摩擦力、连接张力、外力。
+     * 数据全部来自引擎当步的求解结果，不是按公式摆出来的示意图 ——
+     * 所以它和读数、和物体的实际运动是同一套数。
+     */
+    forcesOf(handle) {
+      const item = handle || selected
+      if (!item) return []
+      // 固连件已经没有独立质量，受力都记在主机身上；箭头也跟着画在主机上
+      const target = api.forceAnchor(item)
+      const body = target.body
+      const list = []
+
+      const mass = api.massOf(target)
+      if (mass > 0) list.push({ id: 'gravity', name: '重力 mg', mag: mass * G, dir: [0, -1, 0], color: FORCE_COLORS.gravity })
+
+      const contact = collectContact(body)
+      const normal = vecOf(contact.normal)
+      if (normal > 0.2) {
+        list.push({ id: 'normal', name: '支持力 N', mag: normal, dir: unitOf(contact.normal), color: FORCE_COLORS.normal })
+      }
+      const friction = vecOf(contact.friction)
+      if (friction > 0.2) {
+        list.push({ id: 'friction', name: '摩擦力 f', mag: friction, dir: unitOf(contact.friction), color: FORCE_COLORS.friction })
+      }
+
+      for (const link of links) {
+        const mag = Math.abs(link.force || 0)
+        if (mag < 0.5) continue
+        if (link.type === 'pulleyRope') {
+          if (link.a !== target && link.b !== target) continue
+          const up = (link.force || 0) >= 0 ? 1 : -1
+          list.push({ id: 'tension', name: '绳拉力 T', mag, dir: [0, up, 0], color: FORCE_COLORS.tension })
+          continue
+        }
+        if (link.type !== 'rope' && link.type !== 'rod' && link.type !== 'spring') continue
+        if (link.a !== target && link.b !== target) continue
+        anchorWorld(link.a.body, link.anchorA, _pa)
+        anchorWorld(link.b.body, link.anchorB, _pb)
+        _n.set(_pb.x - _pa.x, _pb.y - _pa.y, _pb.z - _pa.z)
+        const len = _n.length() || 1
+        // a 端受力指向 b，b 端受力指向 a；弹簧被压缩时方向反过来
+        let sign = link.a === target ? 1 : -1
+        if (link.type === 'spring' && (link.force || 0) < 0) sign = -sign
+        list.push({
+          id: 'tension',
+          name: link.type === 'spring' ? '弹力 F' : link.type === 'rod' ? '杆力 T' : '绳拉力 T',
+          mag,
+          dir: [(_n.x / len) * sign, (_n.y / len) * sign, (_n.z / len) * sign],
+          color: FORCE_COLORS.tension
+        })
+      }
+
+      if (push.magnitude > 0 && push.target === target) {
+        const theta = (push.direction * Math.PI) / 180
+        list.push({ id: 'force', name: '外力 F', mag: push.magnitude, dir: [Math.sin(theta), 0, Math.cos(theta)], color: FORCE_COLORS.force })
+      }
+      // 合力：所有力矢量和，教学上用来对 F合 = ma
+      const net = [0, 0, 0]
+      for (const f of list) {
+        net[0] += f.dir[0] * f.mag
+        net[1] += f.dir[1] * f.mag
+        net[2] += f.dir[2] * f.mag
+      }
+      list.net = net
+      return list
+    },
+
+    /**
+     * 画受力箭头用的数据：长度按「重力 = 1 m」等比缩放，
+     * 于是箭头长短比就是力的大小比（二力平衡时两根箭头一样长，一眼看得出来）。
+     */
+    forceArrows(handle) {
+      const list = api.forcesOf(handle)
+      if (!list.length) return []
+      const gravity = list.find(item => item.id === 'gravity')?.mag || 9.8
+      const k = 1 / Math.max(gravity, 1)
+      return list.map(item => ({
+        id: item.id,
+        name: item.name,
+        dir: item.dir,
+        length: Math.min(2.6, item.mag * k),
+        color: item.color
+      }))
+    },
+
+    /** 固连件返回托着它的那件：受力、箭头、整体法都对得上 */
+    forceAnchor(handle) {
+      if (!handle) return null
+      const weld = links.find(item => item.type === 'weld' && item.b === handle)
+      return weld ? weld.a : handle
+    },
+
+    /** 打开受力观察：对应器材要一直醒着（睡着的刚体不产生接触力） */
+    setForceProbe(handle) {
+      const target = handle ? api.forceAnchor(handle) : null
+      probe = target && target.body.type === CANNON.Body.DYNAMIC ? target : null
+      if (probe) probe.body.wakeUp()
+    },
+
     /* -------------------------------------------------------------- 数据 */
 
     /** 选中器材的运动读数，自由搭建也能记数据 */
@@ -975,6 +1149,15 @@ export function createFreeWorld({ kit, root, onEvent }) {
         rows.push({ label: '动能 Ek', value: (0.5 * mass * speed * speed).toFixed(2), unit: 'J' })
         rows.push({ label: '质量 m', value: mass.toFixed(1), unit: 'kg' })
       }
+      // 受力读数与箭头同一套数，学生可以对「N = mg」「f = μN」逐项核
+      const forces = api.forcesOf(item)
+      const pick = id => forces.find(f => f.id === id)
+      const normal = pick('normal')
+      if (normal) rows.push({ label: '支持力 N', value: normal.mag.toFixed(1), unit: 'N' })
+      const friction = pick('friction')
+      if (friction) rows.push({ label: '摩擦力 f', value: friction.mag.toFixed(1), unit: 'N' })
+      const tension = pick('tension')
+      if (tension) rows.push({ label: '绳/杆力 T', value: tension.mag.toFixed(1), unit: 'N' })
       if (item.partId === 'incline') rows.push({ label: '倾角 θ', value: String(item.opts.angle ?? 30), unit: '°' })
       if (item.partId === 'conveyor') rows.push({ label: '带速', value: (item.beltSpeed ?? 2.2).toFixed(1), unit: 'm/s' })
       return rows
@@ -991,6 +1174,10 @@ export function createFreeWorld({ kit, root, onEvent }) {
         handle.lastVelocity.setZero()
         handle.accel.setZero()
       }
+      // 有初速度的器材重置后自动再发一次：平抛/斜抛要能一遍遍看
+      for (const handle of handles) {
+        if (handle.launch && handle.body.type === CANNON.Body.DYNAMIC) api.launch(handle)
+      }
       api.sync()
     },
 
@@ -1005,6 +1192,7 @@ export function createFreeWorld({ kit, root, onEvent }) {
       links = []
       selected = null
       dragging = null
+      probe = null
       push.target = null
       push.magnitude = 0
       api.highlight(null)
@@ -1015,6 +1203,49 @@ export function createFreeWorld({ kit, root, onEvent }) {
   }
 
   /* -------------------------------------------------------------- 内部实现 */
+
+  const vecOf = v => Math.hypot(v[0], v[1], v[2])
+  const unitOf = v => {
+    const len = Math.hypot(v[0], v[1], v[2]) || 1
+    return [v[0] / len, v[1] / len, v[2] / len]
+  }
+
+  /**
+   * 汇总一块刚体这一子步受到的接触力。
+   * cannon 的 `equation.multiplier` 是被求解器按「力」量纲留下的冲量乘子 ——
+   * 2 kg 物块静止时 Σλ 正好 19.6 = mg，推 12 N 时 Σ|f| 饱和在 8.82 = μmg，
+   * 都实测过（见 scripts/lab-force-check.mjs），所以这里直接拿来当牛顿用，不再除以 dt。
+   *
+   * 注意法线与切向的符号约定不同：接触法线 ni 是「从 bj 指向 bi」，而摩擦切向 t 正好相反。
+   * 两边分开处理（都是拿平地推出、斜面静止两组理论值对出来的）。
+   */
+  function collectContact(body) {
+    let nx = 0
+    let ny = 0
+    let nz = 0
+    let fx = 0
+    let fy = 0
+    let fz = 0
+    let count = 0
+    for (const eq of world.contacts) {
+      const sign = eq.bi === body ? 1 : eq.bj === body ? -1 : 0
+      if (!sign) continue
+      const lam = eq.multiplier || 0
+      nx += sign * eq.ni.x * lam
+      ny += sign * eq.ni.y * lam
+      nz += sign * eq.ni.z * lam
+      count++
+    }
+    for (const eq of world.frictionEquations) {
+      const sign = eq.bi === body ? -1 : 1
+      if (eq.bi !== body && eq.bj !== body) continue
+      const lam = eq.multiplier || 0
+      fx += sign * eq.t.x * lam
+      fy += sign * eq.t.y * lam
+      fz += sign * eq.t.z * lam
+    }
+    return { normal: [nx, ny, nz], friction: [fx, fy, fz], count }
+  }
 
   function disposeTree(object) {
     if (!object) return
@@ -1039,14 +1270,29 @@ export function createFreeWorld({ kit, root, onEvent }) {
    */
   function syncRotationLock() {
     const locked = new Set()
+    const attached = new Set()
     for (const link of links) {
       if (link.type === 'weld') continue // 固连件本身是静态挂件；主机要保持能被推动
-      if (link.a) locked.add(link.a)
-      if (link.b) locked.add(link.b)
+      if (link.a) {
+        locked.add(link.a)
+        attached.add(link.a)
+      }
+      if (link.b) {
+        locked.add(link.b)
+        attached.add(link.b)
+      }
     }
     for (const handle of handles) {
       if (handle.partId === 'conveyor') continue
       if (handle.body.type !== CANNON.Body.DYNAMIC) continue
+      /**
+       * 被绳/杆/弹簧托住的器材不能睡。
+       * 这些约束是我们自己按锚点解的，cannon 并不知道有人在托它；一旦睡眠，
+       * 重力就停止作用、速度归零，张力读数会凭空变成 0（实测绳吊 0.5 kg 砝码，
+       * T 只剩 mg 的一半，因为物体在「睡」与「醒」之间来回跳）。
+       */
+      handle.body.allowSleep = !attached.has(handle)
+      if (attached.has(handle)) handle.body.wakeUp()
       const want = locked.has(handle)
       if (want && !handle.rotLock) {
         handle.rotLock = new CANNON.Quaternion().copy(handle.body.quaternion)
@@ -1135,6 +1381,7 @@ export function createFreeWorld({ kit, root, onEvent }) {
     const relV = _n.x * dvx + _n.y * dvy + _n.z * dvz
     const force = link.stiffness * (dist - link.rest) + (link.damping ?? 4) * relV
     const mag = clamp(force, -260, 260)
+    link.force = mag // 正 = 拉伸，负 = 压缩
     if (invMassOf(link.a.body) > 0) {
       link.a.body.wakeUp()
       link.a.body.applyForce(new CANNON.Vec3(_n.x * mag, _n.y * mag, _n.z * mag), new CANNON.Vec3())
@@ -1160,7 +1407,10 @@ export function createFreeWorld({ kit, root, onEvent }) {
 
     const err = dist - link.length
     // 绳只能拉：距离小于绳长时完全自由
-    if (link.type === 'rope' && err <= 0) return
+    if (link.type === 'rope' && err <= 0) {
+      link.force = 0
+      return
+    }
 
     const dvx = link.b.body.velocity.x - link.a.body.velocity.x
     const dvy = link.b.body.velocity.y - link.a.body.velocity.y
@@ -1174,6 +1424,9 @@ export function createFreeWorld({ kit, root, onEvent }) {
 
     if (link.type === 'rope' && j > 0) j = 0 // 绳只提供拉力，不能推
     if (j === 0) return
+    // 记下这次施加的冲量对应的力（换回牛顿）。帧首那几轮抵的是位置误差，
+    // 帧末那几轮抵的是整帧重力积起来的速度 —— 两边都是真实张力的一份，要相加。
+    link.force = (link.force || 0) + j / h
 
     if (invA > 0) {
       link.a.body.wakeUp()
@@ -1206,12 +1459,16 @@ export function createFreeWorld({ kit, root, onEvent }) {
     if (invSum < 1e-9) return
 
     const err = 2 * hy - _pa.y - _pb.y - link.length
-    if (err < -0.02) return // 绳松弛
+    if (err < -0.02) {
+      link.force = 0 // 绳松弛
+      return
+    }
     const rel = link.a.body.velocity.y + link.b.body.velocity.y
     // Cdot = -(vA_y + vB_y)，所以目标 rel = +β·C/Δt（与距离约束反号）
     const bias = withBias ? (clamp(err, -0.5, 0.5) * 0.5) / Math.max(h, 1 / 240) : 0
     const desired = clamp(bias, -6, 6)
     let j = (desired - rel) / invSum
+    link.force = (link.force || 0) + j / h
 
     if (invA > 0) {
       link.a.body.wakeUp()
