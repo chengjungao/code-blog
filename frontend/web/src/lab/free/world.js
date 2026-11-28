@@ -19,10 +19,23 @@ import { PARTS } from './parts.js'
 const UP = new THREE.Vector3(0, 1, 0)
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v))
 
+/** 物理固定步长：摩擦系数的标定、子步数都依赖它，改这里就一起改 */
+const FIXED_DT = 1 / 120
+const MAX_SUB_STEPS = 4
+
+/** 真实摩擦系数：地面 0.45、器材之间 0.4（都对应课本里"粗糙"那一档） */
+const GROUND_FRICTION = 0.45
+const BODY_FRICTION = 0.4
+
 const _pa = new CANNON.Vec3()
 const _pb = new CANNON.Vec3()
 const _n = new CANNON.Vec3()
 const _tmp = new CANNON.Vec3()
+
+const _normalMat = new THREE.Matrix3()
+const _pickRay = new THREE.Raycaster()
+const _down = new THREE.Vector3(0, -1, 0)
+const _tmpVec = new THREE.Vector3()
 
 /** 局部锚点 → 世界坐标 */
 function anchorWorld(body, local, out) {
@@ -36,6 +49,35 @@ function invMassOf(body) {
   return body.type === CANNON.Body.DYNAMIC && body.mass > 0 ? 1 / body.mass : 0
 }
 
+/**
+ * 碰撞形状在自身坐标系里的最低点（y 分量）。
+ * 把器材底面贴到某个面上时，抬高多少就由它决定 —— 用形状算，不用几何猜，
+ * 这样物块、小球、小车、木板的落位都不会浮在半空或陷进表面。
+ */
+function lowestLocalY(part, opts) {
+  let low = 0
+  for (const item of part.shapes(opts || {})) {
+    const base = item.offset ? item.offset[1] : 0
+    if (item.type === 'box') low = Math.min(low, base - item.half[1])
+    else if (item.type === 'sphere') low = Math.min(low, base - item.radius)
+    else if (item.type === 'cylinder') {
+      const tilt = item.euler ? Math.abs(Math.sin(item.euler.x || 0)) : 0
+      const half = tilt > 0.7 ? item.radius : item.height / 2
+      low = Math.min(low, base - half)
+    }
+  }
+  return low
+}
+
+/** 射线命中面的法线（转到世界坐标）；命中背面时翻正，永远朝上 */
+function hitNormal(hit, out = new THREE.Vector3()) {
+  if (!hit?.face) return out.set(0, 1, 0)
+  _normalMat.getNormalMatrix(hit.object.matrixWorld)
+  out.copy(hit.face.normal).applyMatrix3(_normalMat).normalize()
+  if (out.y < 0) out.negate()
+  return out
+}
+
 export function createFreeWorld({ kit, root, onEvent }) {
   const world = new CANNON.World({ gravity: new CANNON.Vec3(0, -G, 0) })
   world.allowSleep = true
@@ -44,8 +86,32 @@ export function createFreeWorld({ kit, root, onEvent }) {
 
   const bodyMaterial = new CANNON.Material('body')
   const groundMaterial = new CANNON.Material('ground')
-  world.addContactMaterial(new CANNON.ContactMaterial(bodyMaterial, groundMaterial, { friction: 0.4, restitution: 0.2 }))
-  world.addContactMaterial(new CANNON.ContactMaterial(bodyMaterial, bodyMaterial, { friction: 0.35, restitution: 0.25 }))
+  /**
+   * cannon 的 `maxForce` 被 GSSolver 当成「冲量上限」直接用，没有除以 dt
+   * （见 GSSolver.solve 里的 `lambdaj + deltalambda > c.maxForce` 分支），
+   * 而摩擦上限是 `friction * |g| * 约化质量`。所以填 0.35 得到的并不是 μ=0.35，
+   * 而是 0.35 * m * g / dt 量级的力——2 kg 的物块等于 800 N，任何箱子都被焊死在斜面上。
+   *
+   * 两个换算：
+   *   1. 除 dt：把「冲量上限」还原成「力的上限」
+   *   2. 除 4：上限是按「每个接触点、每个切向」各算一份的，箱体贴面时正好 4 个接触点，
+   *      于是总摩擦被再放大 4 倍
+   * 标定完在 22° 附近出现滑动临界（arctan 0.4 = 21.8°），与课本的 tanθ = μ 一致。
+   */
+  const CONTACT_POINTS = 4
+  const frictionFor = mu => (mu * FIXED_DT) / CONTACT_POINTS
+  world.addContactMaterial(
+    new CANNON.ContactMaterial(bodyMaterial, groundMaterial, {
+      friction: frictionFor(GROUND_FRICTION),
+      restitution: 0.2
+    })
+  )
+  world.addContactMaterial(
+    new CANNON.ContactMaterial(bodyMaterial, bodyMaterial, {
+      friction: frictionFor(BODY_FRICTION),
+      restitution: 0.18
+    })
+  )
 
   const ground = new CANNON.Body({ mass: 0, material: groundMaterial, shape: new CANNON.Plane() })
   ground.quaternion.setFromEuler(-Math.PI / 2, 0, 0)
@@ -75,7 +141,20 @@ export function createFreeWorld({ kit, root, onEvent }) {
       if (belt.partId !== 'conveyor' || !belt.body) continue
       belt.body.velocity.set(belt.beltSpeed ?? 2.2, 0, 0)
     }
+    // 外力同理：只在外部 step 之后施加一次，会被下一个子步前的清零吃掉一半
+    const body = push.target?.body
+    if (push.magnitude > 0 && body && body.type === CANNON.Body.DYNAMIC && body.mass > 0) {
+      const theta = (push.direction * Math.PI) / 180
+      _push.set(Math.sin(theta) * push.magnitude, 0, Math.cos(theta) * push.magnitude)
+      body.wakeUp()
+      body.applyForce(_push, _zero)
+    }
   })
+
+  /** 水平外力（由 UI 持续设置，物理世界每个子步自己施加） */
+  const push = { target: null, direction: 0, magnitude: 0 }
+  const _push = new CANNON.Vec3()
+  const _zero = new CANNON.Vec3()
 
   let handles = []
   let links = []
@@ -86,7 +165,7 @@ export function createFreeWorld({ kit, root, onEvent }) {
   let hoverBox = null
   let hovered = null
   let guide = null
-  let lastStep = 1 / 120
+  let lastStep = FIXED_DT
 
   /** 器材的「静置高度」：所有碰撞形状里最高的那个顶面，器材就从这个高度落到地面 */
   function restHeight(part) {
@@ -100,6 +179,54 @@ export function createFreeWorld({ kit, root, onEvent }) {
       top = Math.max(top, base + half)
     }
     return top
+  }
+
+  /** 器材落地时，质心该离地多高（= 最低点到质心的距离） */
+  function sitHeight(part, opts) {
+    return -lowestLocalY(part, opts)
+  }
+
+  /* ------------------------------------------------------- 放到另一个器材上 */
+
+  /**
+   * 从正上方朝下打一条射线，找这件器材「能放东西的那一面」。
+   * 用射线而不是写死每个器材的台面高度：斜面是斜的、圆弧是弯的、小车床面在动，
+   * 写死坐标必然和画面对不上，射线读的是真实的几何。
+   */
+  function castOnto(carrier, x, z) {
+    if (!carrier?.mesh) return null
+    // 刚放进来 / 刚改过姿态的器材，世界矩阵还没被渲染循环刷新，射线会打在旧位置上
+    carrier.mesh.updateWorldMatrix(true, true)
+    _pickRay.set(_tmpVec.set(x, 14, z), _down)
+    const hits = _pickRay.intersectObject(carrier.mesh, true)
+    for (const hit of hits) {
+      const normal = hitNormal(hit)
+      // 只有朝上的面能放东西；侧面/底面继续往下找
+      if (normal.y < 0.3) continue
+      return { point: hit.point.clone(), normal }
+    }
+    return null
+  }
+
+  /**
+   * 把器材摆成「底面贴着这个面」的姿态。
+   * 法线决定倾角 —— 放在斜面上，物块是斜着的，和课本受力图一致；
+   * 小球不用对齐（球怎么转都一样）。
+   */
+  function poseOnSurface(handle, point, normal) {
+    const low = lowestLocalY(handle.part, handle.opts)
+    const quat = new THREE.Quaternion()
+    if (handle.partId !== 'ball') quat.setFromUnitVectors(UP, normal)
+    const pos = point.clone().addScaledVector(normal, -low + 0.004)
+    handle.body.position.set(pos.x, pos.y, pos.z)
+    handle.body.quaternion.set(quat.x, quat.y, quat.z, quat.w)
+    handle.body.aabbNeedsUpdate = true
+    // 放好的位置就是新的复位点：点「重置」回到放上去的样子，而不是最初的出生点
+    handle.spawn.position.copy(handle.body.position)
+    handle.spawn.quaternion.copy(handle.body.quaternion)
+    // 已经锁旋转的器材（比如用绳拴着的物块）换了倾角，锁定的朝向也要跟着换
+    if (handle.rotLock) handle.rotLock.copy(handle.body.quaternion)
+    api.sync(handle)
   }
 
   /* ------------------------------------------------------------ 形状构造 */
@@ -244,6 +371,10 @@ export function createFreeWorld({ kit, root, onEvent }) {
         mesh,
         body,
         offsetY: part.offsetY || 0,
+        /** 拖拽会把 body 临时改成 KINEMATIC，松手要还原成它本来的类型 */
+        baseType: body.type,
+        /** 软锁旋转时钉住的朝向（见 syncRotationLock） */
+        rotLock: null,
         anchors: part.anchors(opts),
         beltSpeed: part.beltSpeed,
         spawn: { position: body.position.clone(), quaternion: body.quaternion.clone() },
@@ -263,8 +394,113 @@ export function createFreeWorld({ kit, root, onEvent }) {
       handle.mesh?.parent?.remove(handle.mesh)
       disposeTree(handle.mesh)
       handles = handles.filter(item => item !== handle)
-      if (selected === handle) selected = null
+      if (selected === handle) {
+        selected = null
+        push.target = null
+        push.magnitude = 0
+      }
       if (hovered === handle) api.hover(null)
+    },
+
+    /* -------------------------------------------------------- 器材组合 */
+
+    /**
+     * 贴合：把 rider 放到 carrier 的表面上。
+     * 先按 rider 当前水平位置垂直下打射线；打不到就钳进 carrier 的水平范围再打，
+     * 这样物块摆在斜面旁边点「贴合」，也会落到斜面上，而不是报「放不上去」。
+     */
+    placeOn(rider, carrier) {
+      if (!rider || !carrier) return { error: '需要两个器材' }
+      if (rider === carrier) return { error: '不能放在自己身上' }
+      if (rider.part.static) return { error: `${rider.label} 是静置装置，不用往上放` }
+      if (!carrier.mesh) return { error: `${carrier.label} 没有可以放东西的面` }
+
+      const p = rider.body.position
+      const box = new THREE.Box3().setFromObject(carrier.mesh)
+      const cx = clamp(p.x, box.min.x + 0.1, box.max.x - 0.1)
+      const cz = clamp(p.z, box.min.z + 0.1, box.max.z - 0.1)
+      let spot = castOnto(carrier, cx, cz)
+      if (!spot) spot = castOnto(carrier, (box.min.x + box.max.x) / 2, (box.min.z + box.max.z) / 2)
+      if (!spot) return { error: `${carrier.label} 上没有能放东西的平面` }
+
+      poseOnSurface(rider, spot.point, spot.normal)
+      rider.body.velocity.setZero()
+      rider.body.angularVelocity.setZero()
+      rider.body.wakeUp()
+      return { spot }
+    },
+
+    /**
+     * 固连：贴合 + 固连成整体。
+     * 质量并给「托住它的那件」，被固连的物体退化成静态挂件、每步跟着走 ——
+     * 于是推小车时的加速度是 (m车 + m物) 的真实结果，正是整体法要算的那个数。
+     */
+    weld(rider, carrier) {
+      if (!rider || !carrier) return { error: '需要两个器材' }
+      if (rider === carrier) return { error: '不能和自己固连' }
+      if (carrier.part.static) return { error: `${carrier.label} 本来就不动，用「贴合」放上去即可` }
+      if (rider.part.static) return { error: `${rider.label} 是静置装置，不能固连` }
+      if (links.some(item => item.type === 'weld' && (item.a === rider || item.b === rider))) {
+        return { error: `${rider.label} 已经固连在别的器材上` }
+      }
+
+      const placed = api.placeOn(rider, carrier)
+      if (placed.error) return placed
+
+      const mass = rider.body.mass
+      const offset = new CANNON.Vec3().copy(rider.body.position).vsub(carrier.body.position)
+
+      rider.body.mass = 0
+      rider.body.type = CANNON.Body.STATIC
+      rider.body.collisionResponse = false
+      // 光关 collisionResponse 不够：接触方程虽然被禁用，摩擦方程照样会生成，
+      // 于是这块「静止的挂件」会像焊在地上一样把小车按住。必须整对过滤掉。
+      rider.body.collisionFilterGroup = 0
+      rider.body.collisionFilterMask = 0
+      rider.body.velocity.setZero()
+      rider.body.angularVelocity.setZero()
+      rider.body.updateMassProperties()
+      rider.body.aabbNeedsUpdate = true
+
+      carrier.body.mass += mass
+      carrier.body.updateMassProperties()
+      carrier.body.wakeUp()
+
+      const link = {
+        id: nextId++,
+        type: 'weld',
+        a: carrier,
+        b: rider,
+        offset,
+        addedMass: mass,
+        mesh: null
+      }
+      links.push(link)
+      syncRotationLock()
+      return { link }
+    },
+
+    /** 拖拽途中落到了别的器材上：吸附到它那一面。返回是否已经贴住了 */
+    dragOnto(hit) {
+      if (!dragging || dragging.part.static) return false
+      const normal = hitNormal(hit)
+      // 竖着的侧面不放东西：保持当前位置，等指针挪到顶面再贴
+      if (normal.y < 0.3) return true
+      poseOnSurface(dragging, hit.point, normal)
+      return true
+    },
+
+    /** 固连后 body.mass 已被合并/转走，质量读数与滑块都得走这里 */
+    massOf(handle) {
+      if (!handle) return 0
+      const welded = links.find(item => item.type === 'weld' && item.b === handle)
+      if (welded) return welded.addedMass
+      const hosted = links.filter(item => item.type === 'weld' && item.a === handle)
+      if (hosted.length) {
+        const extra = hosted.reduce((sum, item) => sum + item.addedMass, 0)
+        return Math.max(0.1, handle.body.mass - extra)
+      }
+      return handle.body.mass
     },
 
     /* ---------------------------------------------------------- 连接管理 */
@@ -279,6 +515,9 @@ export function createFreeWorld({ kit, root, onEvent }) {
 
       if (tool === 'pulleyRope') {
         return { error: '绕滑轮绳需要先指定滑轮' }
+      }
+      if (tool === 'place' || tool === 'weld') {
+        return { error: '贴合与固连请用器材组合的入口' }
       }
 
       const pair = nearestAnchors(a, b)
@@ -377,6 +616,19 @@ export function createFreeWorld({ kit, root, onEvent }) {
 
     removeLink(link) {
       if (!link) return
+      // 固连要先把质量还回去，否则断开的物块会变成「无质量的幽灵」
+      if (link.type === 'weld' && link.a && link.b) {
+        link.a.body.mass = Math.max(0.1, link.a.body.mass - link.addedMass)
+        link.a.body.updateMassProperties()
+        link.b.body.mass = link.addedMass
+        link.b.body.type = CANNON.Body.DYNAMIC
+        link.b.body.collisionResponse = true
+        link.b.body.collisionFilterGroup = 1
+        link.b.body.collisionFilterMask = -1
+        link.b.body.updateMassProperties()
+        link.b.body.wakeUp()
+        link.b.body.aabbNeedsUpdate = true
+      }
       if (link.constraint) world.removeConstraint(link.constraint)
       if (link.anchorBody) world.removeBody(link.anchorBody)
       link.mesh?.parent?.remove(link.mesh)
@@ -393,6 +645,9 @@ export function createFreeWorld({ kit, root, onEvent }) {
 
     beginDrag(handle) {
       if (!handle) return
+      // 拖就走：固连的物体被拽开等于拆胶，直接把固连关系断掉
+      const weld = links.find(item => item.type === 'weld' && item.b === handle)
+      if (weld) api.removeLink(weld)
       dragging = handle
       handle.body.type = CANNON.Body.KINEMATIC
       handle.body.velocity.setZero()
@@ -411,7 +666,8 @@ export function createFreeWorld({ kit, root, onEvent }) {
 
     endDrag() {
       if (!dragging) return
-      if (dragging.body.mass > 0) dragging.body.type = CANNON.Body.DYNAMIC
+      // 静置装置拖完还是静置，传送带还是 KINEMATIC —— 都按出生时的类型还原
+      dragging.body.type = dragging.baseType ?? (dragging.body.mass > 0 ? CANNON.Body.DYNAMIC : CANNON.Body.STATIC)
       dragging.body.velocity.setZero()
       dragging.body.angularVelocity.setZero()
       dragging.body.sleepState = CANNON.Body.AWAKE
@@ -423,6 +679,9 @@ export function createFreeWorld({ kit, root, onEvent }) {
 
     select(handle) {
       selected = handle
+      // 换了对象就把外力清零，否则会继续推上一个选中件
+      push.target = null
+      push.magnitude = 0
       api.highlight(handle)
     },
 
@@ -483,6 +742,7 @@ export function createFreeWorld({ kit, root, onEvent }) {
     },
 
     restHeight,
+    sitHeight,
 
     get selected() {
       return selected
@@ -508,18 +768,50 @@ export function createFreeWorld({ kit, root, onEvent }) {
 
     /** 选中器材施加水平外力（方向 deg，绕 y 轴；0° 指向 +z） */
     applyForce(directionDeg, magnitude) {
-      if (!selected || selected.body.mass === 0) return
-      const theta = (directionDeg * Math.PI) / 180
-      selected.body.wakeUp()
-      selected.body.applyForce(
-        new CANNON.Vec3(Math.sin(theta) * magnitude, 0, Math.cos(theta) * magnitude),
-        new CANNON.Vec3(0, 0, 0)
-      )
+      // 固连件本身没有质量，推力要落到托着它的那件上，否则「选物块推不动」很费解
+      const weld = selected && links.find(item => item.type === 'weld' && item.b === selected)
+      const target = weld ? weld.a : selected
+      if (!target || target.body.mass === 0) {
+        push.target = null
+        push.magnitude = 0
+        return
+      }
+      // 只登记，真正的施加在 preStep 里做（见上面的注释）
+      push.target = target
+      push.direction = directionDeg
+      push.magnitude = magnitude
+    },
+
+    /** 当前的静摩擦上限 μmg：低于它的外力推不动，UI 上要提示出来 */
+    staticFrictionOf(handle) {
+      const target = handle || selected
+      if (!target) return 0
+      const weld = links.find(item => item.type === 'weld' && item.b === target)
+      const body = (weld ? weld.a : target).body
+      return GROUND_FRICTION * G * body.mass
+    },
+
+    clearForce() {
+      push.target = null
+      push.magnitude = 0
     },
 
     setMass(handle, mass) {
-      if (!handle || handle.body.mass === 0) return
-      handle.body.mass = Math.max(0.1, mass)
+      if (!handle) return
+      const next = Math.max(0.1, mass)
+      const welded = links.find(item => item.type === 'weld' && item.b === handle)
+      if (welded) {
+        // 固连件的质量寄存在 host 身上，改质量要连带调整那边的总量
+        welded.a.body.mass += next - welded.addedMass
+        welded.a.body.updateMassProperties()
+        welded.addedMass = next
+        return
+      }
+      if (handle.body.mass === 0) return
+      // 承载件：滑块调的是它自己的质量，固连件的那份要保留
+      const hosted = links.filter(item => item.type === 'weld' && item.a === handle)
+      const extra = hosted.reduce((sum, item) => sum + item.addedMass, 0)
+      handle.body.mass = next + extra
       handle.body.updateMassProperties()
       handle.body.wakeUp()
     },
@@ -564,8 +856,10 @@ export function createFreeWorld({ kit, root, onEvent }) {
         }
       }
 
-      world.step(1 / 120, h, 4)
+      world.step(FIXED_DT, h, MAX_SUB_STEPS)
       holdBelts()
+      applyWelds()
+      applyRotationLock()
 
       // 再解一遍（不带偏置）：抹掉刚被重力积进去的相对速度，
       // 否则读数会一步一跳，加速度也会被启动瞬态拉低
@@ -582,8 +876,15 @@ export function createFreeWorld({ kit, root, onEvent }) {
       for (const handle of handles) {
         const v = handle.body.velocity
         if (handle.body.type !== CANNON.Body.DYNAMIC) {
-          handle.lastVelocity.setZero()
-          handle.accel.setZero()
+          const weld = links.find(item => item.type === 'weld' && item.b === handle)
+          if (weld) {
+            // 固连件跟着 host 走，加速度也用 host 的，否则读数会在动却显示 a = 0
+            handle.accel.copy(weld.a.accel)
+            handle.lastVelocity.copy(weld.a.body.velocity)
+          } else {
+            handle.lastVelocity.setZero()
+            handle.accel.setZero()
+          }
           continue
         }
         const ax = (v.x - handle.lastVelocity.x) / h
@@ -664,7 +965,7 @@ export function createFreeWorld({ kit, root, onEvent }) {
       const v = item.body.velocity
       const speed = Math.hypot(v.x, v.y, v.z)
       const accel = Math.hypot(item.accel.x, item.accel.y, item.accel.z)
-      const mass = item.body.mass
+      const mass = api.massOf(item)
       const rows = [
         { label: '速度 v', value: speed.toFixed(2), unit: 'm/s' },
         { label: '加速度 a', value: accel.toFixed(2), unit: 'm/s²' },
@@ -683,6 +984,7 @@ export function createFreeWorld({ kit, root, onEvent }) {
       for (const handle of handles) {
         handle.body.position.copy(handle.spawn.position)
         handle.body.quaternion.copy(handle.spawn.quaternion)
+        if (handle.rotLock) handle.rotLock.copy(handle.spawn.quaternion)
         handle.body.velocity.setZero()
         handle.body.angularVelocity.setZero()
         handle.body.wakeUp()
@@ -703,6 +1005,8 @@ export function createFreeWorld({ kit, root, onEvent }) {
       links = []
       selected = null
       dragging = null
+      push.target = null
+      push.magnitude = 0
       api.highlight(null)
       api.hover(null)
       api.clearGuide()
@@ -727,23 +1031,29 @@ export function createFreeWorld({ kit, root, onEvent }) {
   /**
    * 被连接的物体锁住旋转。
    * 约束是按锚点解的，物体一旦自由翻滚，锚点就会绕着质心转，绳长看着就对不上；
-   * 高中受力图里物体本来就是质点，锁住旋转反而更接近课堂上的画法。
+   * 高中受力图里物体本来就是质点，不转反而更接近课堂上的画法。
+   *
+   * 早先是用 Body.fixedRotation 实现的，但那会把惯性张量清零，接着地面摩擦
+   * 就变成「无限大」—— 实测：被绳拴住的物块在地上推 200 N 一动不动，固连的小车
+   * 也推不走。改成软锁：惯性照旧参与求解，每步再把角速度和朝向复位。
    */
   function syncRotationLock() {
-    const linked = new Set()
+    const locked = new Set()
     for (const link of links) {
-      if (link.a) linked.add(link.a)
-      if (link.b) linked.add(link.b)
+      if (link.type === 'weld') continue // 固连件本身是静态挂件；主机要保持能被推动
+      if (link.a) locked.add(link.a)
+      if (link.b) locked.add(link.b)
     }
     for (const handle of handles) {
       if (handle.partId === 'conveyor') continue
       if (handle.body.type !== CANNON.Body.DYNAMIC) continue
-      const lock = linked.has(handle)
-      if (handle.body.fixedRotation === lock) continue
-      handle.body.fixedRotation = lock
-      handle.body.updateMassProperties()
-      if (lock) handle.body.angularVelocity.setZero()
-      handle.body.aabbNeedsUpdate = true
+      const want = locked.has(handle)
+      if (want && !handle.rotLock) {
+        handle.rotLock = new CANNON.Quaternion().copy(handle.body.quaternion)
+        handle.body.angularVelocity.setZero()
+      } else if (!want) {
+        handle.rotLock = null
+      }
     }
   }
 
@@ -916,6 +1226,7 @@ export function createFreeWorld({ kit, root, onEvent }) {
   function correctPosition(link) {
     if (link.type === 'hinge') return // 交给 cannon 的 PointToPointConstraint
     if (link.type === 'spring') return // 弹簧是力，不做位置约束
+    if (link.type === 'weld') return // 固连是刚性跟随，applyWelds 里直接抄位姿
     if (link.type === 'pulleyRope') {
       const invA = invMassOf(link.a.body)
       const invB = invMassOf(link.b.body)
@@ -976,6 +1287,35 @@ export function createFreeWorld({ kit, root, onEvent }) {
     mesh.position.copy(from).addScaledVector(dir, 0.5)
     mesh.scale.set(radius, len, radius)
     mesh.quaternion.setFromUnitVectors(UP, dir.normalize())
+  }
+
+  /** 软锁旋转：每步把朝向和角速度复位，锚点就不会绕着质心公转 */
+  function applyRotationLock() {
+    for (const handle of handles) {
+      if (!handle.rotLock) continue
+      handle.body.angularVelocity.setZero()
+      handle.body.quaternion.copy(handle.rotLock)
+      handle.body.updateInertiaWorld?.()
+      handle.body.aabbNeedsUpdate = true
+    }
+  }
+
+  /** 固连件每步跟着「托住它的那件」走：位移与姿态都直接抄，不留任何漂移 */
+  function applyWelds() {
+    for (const link of links) {
+      if (link.type !== 'weld' || !link.a || !link.b) continue
+      const host = link.a.body
+      const rider = link.b.body
+      rider.position.set(
+        host.position.x + link.offset.x,
+        host.position.y + link.offset.y,
+        host.position.z + link.offset.z
+      )
+      rider.quaternion.copy(host.quaternion)
+      // 速度也抄过去：固连件在画面上是跟着动的，读数不能是 0
+      rider.velocity.copy(host.velocity)
+      rider.aabbNeedsUpdate = true
+    }
   }
 
   /** 带身不能真的跑掉：每步把位姿钉回原位，只保留速度 */

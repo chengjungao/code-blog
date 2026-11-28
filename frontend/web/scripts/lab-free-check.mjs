@@ -238,6 +238,44 @@ function run(world, seconds, onFrame, dt = 1 / 60) {
   world.clear()
 }
 
+/* ---------------------------------------- 8. 水平外力：要越过静摩擦上限 */
+
+{
+  const pushFor = (force, seconds = 1.2) => {
+    const world = createFreeWorld({ kit: makeKit(), root: new THREE.Group() })
+    const block = world.addPart('block', { x: 0, y: 0.4, z: 0 })
+    run(world, 0.4)
+    world.select(block)
+    world.applyForce(0, force)
+    const z0 = block.body.position.z
+    run(world, seconds)
+    const moved = block.body.position.z - z0
+    world.clear()
+    return moved
+  }
+
+  const limit = (() => {
+    const world = createFreeWorld({ kit: makeKit(), root: new THREE.Group() })
+    const block = world.addPart('block', { x: 0, y: 0.4, z: 0 })
+    const value = world.staticFrictionOf(block)
+    world.clear()
+    return value
+  })()
+
+  const weak = pushFor(6)
+  const strong = pushFor(12)
+
+  check('静摩擦上限：2 kg 物块 μmg ≈ 8.8 N', Math.abs(limit - 8.82) < 0.3, `${limit.toFixed(2)} N`)
+
+  check('外力低于 μmg（6 N）推不动', weak < 0.05, `Δz=${weak.toFixed(3)} m`)
+  check('外力高于 μmg（12 N）推得动', strong > 0.5, `Δz=${strong.toFixed(3)} m`)
+  check(
+    '外力每个物理子步都在施加（没被 cannon 的清零吃掉一半）',
+    strong > 0.5 && weak < 0.05,
+    `12 N 时 ${strong.toFixed(2)} m，6 N 时 ${weak.toFixed(3)} m`
+  )
+}
+
 /* ------------------------------------------------------------------ 汇总 */
 
 const failed = results.filter(item => !item.ok)

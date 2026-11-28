@@ -62,11 +62,35 @@ export const DEMOS = [
   {
     id: 'inclinePull',
     label: '斜面 + 小车',
-    hint: '斜面上放小车，看重力沿斜面的分量被摩擦力抵消多少',
+    hint: '斜面上放小车：28° 已超过摩擦角（arctan 0.4 ≈ 22°），小车会加速下滑',
     build(world) {
       const incline = world.addPart('incline', { x: -1.2, z: 0 })
       world.setAngle(incline, 28)
       const cart = world.addPart('cart', { x: 0.4, y: 1.9, z: 0 })
+      world.placeOn(cart, incline)
+      return { focus: cart }
+    }
+  },
+  {
+    id: 'inclineBlock',
+    label: '小球滚斜面',
+    hint: '把小球放到斜面上：球心自动贴住斜面，重力沿斜面的分量让它滚下去',
+    build(world) {
+      const incline = world.addPart('incline', { x: -1.2, z: 0 })
+      world.setAngle(incline, 30)
+      const ball = world.addPart('ball', { x: 0.6, y: 1.2, z: 0 })
+      world.placeOn(ball, incline)
+      return { focus: ball }
+    }
+  },
+  {
+    id: 'blockOnCart',
+    label: '物块 + 小车',
+    hint: '物块固连在小车上：推车时按 m物+m车 算加速度，整体法的典型题',
+    build(world) {
+      const cart = world.addPart('cart', { x: -1.0, y: 0.42, z: 0 })
+      const block = world.addPart('block', { x: -1.0, y: 1.0, z: 0 })
+      world.weld(block, cart)
       return { focus: cart }
     }
   }

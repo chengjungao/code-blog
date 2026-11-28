@@ -99,11 +99,15 @@ export const PARTS = {
     mass: 4,
     friction: 0.2,
     restitution: 0.2,
-    // 车身中心比刚体质心高 0.12（质心在车身与轮子之间）
-    offsetY: 0.12,
-    half: [0.575, 0.4, 0.375],
+    // 车身与车轮各一块碰撞体：床面 = 车身顶面，轮底 = 地面。
+    // 以前用一块 0.8 m 高的盒子加 offsetY 补偿，结果小车悬空 12 cm、
+    // 物块放上去也浮在床面上方 —— 视觉和物理必须是同一套尺寸。
+    half: [0.575, 0.16, 0.375],
     build: kit => kit.cart(PALETTE.cart, '小车'),
-    shapes: () => [{ type: 'box', half: [0.575, 0.4, 0.375] }],
+    shapes: () => [
+      { type: 'box', half: [0.575, 0.16, 0.375] },
+      { type: 'box', half: [0.575, 0.17, 0.3], offset: [0, -0.23, 0] }
+    ],
     anchors: () => [
       { id: 'top', pos: [0, 0.16, 0] },
       { id: 'hookFront', pos: [0.575, 0, 0] },
@@ -475,6 +479,8 @@ export const PART_GROUPS = [
 
 /** 连接工具：自由搭建里「器材之间怎么连」 */
 export const LINK_TOOLS = [
+  { id: 'place', label: '贴合', hint: '先点要放的东西，再点托住它的面：斜面、桌面、小车上都行', color: '#4f8f7a' },
+  { id: 'weld', label: '固连', hint: '贴合同时固连成一个整体，一起运动（整体法）', color: '#7b6fa8' },
   { id: 'rope', label: '轻绳', hint: '只能拉不能推，长度固定', color: '#b4794a' },
   { id: 'rod', label: '轻杆', hint: '既能拉也能压，长度固定', color: '#7c8f99' },
   { id: 'spring', label: '弹簧', hint: '胡克定律 F = kx，可以伸长压缩', color: '#df8d57' },

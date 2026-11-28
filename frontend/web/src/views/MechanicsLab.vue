@@ -61,7 +61,7 @@
                 <button v-for="id in group.items" :key="id" @click="addPart(id)">{{ PARTS[id].label }}</button>
               </div>
             </div>
-            <p class="drawer-note">点器材放进场地；连接方式在「连接器材」里选。</p>
+            <p class="drawer-note">点器材放进场地；拖到别的器材上会贴上去。「连接器材」里选贴合/固连/绳杆弹簧。</p>
           </div>
 
           <div v-if="linkMode" class="link-bar">
@@ -97,7 +97,7 @@
           </div>
 
           <template v-if="isFree">
-            <p v-if="!selectedHandle" class="empty">点场地里的器材可以改质量；按住拖动可以摆位置。</p>
+            <p v-if="!selectedHandle" class="empty">点器材改质量；拖动摆位置——拖到斜面、桌面、小车上会直接贴上去。想让两件一起动，用「固连」。</p>
             <template v-else>
               <div class="selected-head">
                 <b>{{ selectedHandle.label }}</b>
@@ -118,8 +118,11 @@
             </template>
             <label class="slider">
               <span>水平外力 F <b>{{ params.force }} N</b></span>
-              <input v-model.number="params.force" type="range" min="0" max="60" step="1" />
+              <input v-model.number="params.force" type="range" min="0" max="120" step="2" />
             </label>
+            <p v-if="selectedHandle && staticLimit > 0" class="fric-note">
+              静摩擦上限 μmg ≈ {{ staticLimit }} N{{ params.force <= staticLimit ? '，当前 F 推不动它' : '' }}
+            </p>
             <label class="slider">
               <span>施力方向 <b>{{ params.direction }}°</b></span>
               <input v-model.number="params.direction" type="range" min="0" max="360" step="5" />
@@ -292,6 +295,12 @@ const linkToolMeta = computed(() => (linkTool.value ? LINK_BY_ID[linkTool.value]
 
 const selectedEditable = computed(() => selectedHandle.value?.part?.editable || [])
 
+/** 静摩擦上限 μmg（地面 μ=0.45）：外力低于它，物体根本推不动 */
+const staticLimit = computed(() => {
+  if (!world || !selectedHandle.value) return 0
+  return Math.round((world.staticFrictionOf?.(selectedHandle.value) ?? 0) * 10) / 10
+})
+
 /** 每个场景「研究对象」在 handles 里的键，用于画受力箭头、轨迹与聚焦 */
 const ANCHOR_KEY = {
   cart: 'cart', incline: 'block', energy: 'ball', fall: 'ball', projectile: 'ball',
@@ -302,10 +311,14 @@ const ANCHOR_KEY = {
 
 /** 自由搭建没有固定公式，给一份说明型结论，避免右侧与下方出现空白 */
 const FREE_RESULT = {
-  summary: '自由搭建：器材受真实重力，会落地、堆叠、碰撞；器材之间可以用绳、杆、弹簧、铰链连起来。',
-  motion: '拖动器材摆位，松手后恢复动力学；选中器材后可用「水平外力」推它。',
+  summary: '自由搭建：器材受真实重力，会落地、堆叠、碰撞；器材之间可以贴合、固连，也可以用绳、杆、弹簧、铰链连起来。',
+  motion: '拖动器材摆位，松手后恢复动力学；拖到别的器材上会贴到那一面；选中器材后可用「水平外力」推它。',
   equationTitle: '搭建与连接',
   equations: [
+    '贴合：底面贴到另一件器材的表面上，斜面会让物块跟着倾斜',
+    '斜面：tanθ > μ 时下滑（μ≈0.4，临界角约 22°），小球则一直滚下',
+    '固连：贴合后质量合并成一个整体，加速度按整体算',
+    '外力：F 要超过静摩擦上限 μmg 才推得动',
     '绳：只能拉不能推，两端距离 ≤ 绳长',
     '杆：可拉可压，两端距离 = 杆长',
     '弹簧：F = kx，可伸长可压缩',
@@ -332,7 +345,7 @@ const resolvedForces = computed(() => {
   if (isFree.value) {
     const theta = (params.direction * Math.PI) / 180
     return [
-      { name: '外力 F', color: '#df8d57', note: '沿施力方向，作用在选中器材上', dir: [Math.sin(theta), 0, Math.cos(theta)], length: Math.min(1.2, 0.3 + params.force / 30) },
+      { name: '外力 F', color: '#df8d57', note: '沿施力方向，作用在选中器材上', dir: [Math.sin(theta), 0, Math.cos(theta)], length: Math.min(1.6, 0.35 + params.force / 60) },
       { name: '重力 mg', color: '#df654f', note: '竖直向下', dir: [0, -1, 0], length: 0.8 }
     ]
   }
@@ -467,7 +480,7 @@ function addPart(partId) {
   const at = { x: ((slot % 4) - 1.5) * 2.2, z: (Math.floor(slot / 4) % 3 - 1) * 2.2 }
   if (!part.static) {
     // 从「静置高度」稍微抬高一点放下，而不是从 2.6 m 砸下来弹得到处滚
-    at.y = (world.restHeight?.(part) ?? 0) + 0.06
+    at.y = (world.sitHeight?.(part) ?? 0) + 0.02
   } else if (partId === 'pulley') {
     at.y = 2.2
   }
@@ -488,7 +501,7 @@ function selectHandle(handle) {
 function selectedValue(item) {
   const handle = selectedHandle.value
   if (!handle) return 0
-  if (item.key === 'mass') return Math.round(handle.body.mass * 10) / 10
+  if (item.key === 'mass') return Math.round((world?.massOf?.(handle) ?? handle.body.mass) * 10) / 10
   if (item.key === 'angle') return handle.opts.angle ?? 30
   return item.min ?? 0
 }
@@ -558,11 +571,12 @@ function pickTool(id) {
   linkPending.value = null
   world?.highlight(null)
   world?.clearGuide()
-  linkTip.value = id === 'hinge'
-    ? '点一个器材，把它钉在当前位置当转轴'
-    : id === 'pulleyRope'
-      ? '先点定滑轮，再点两端的物体'
-      : '依次点两个器材即可连接'
+  linkTip.value =
+    id === 'hinge' ? '点一个器材，把它钉在当前位置当转轴'
+      : id === 'pulleyRope' ? '先点定滑轮，再点两端的物体'
+        : id === 'place' ? '先点要放上去的器材，再点托住它的面（斜面、桌面、小车…）'
+          : id === 'weld' ? '先点要固连的器材，再点承载它的器材：之后两件一起动'
+            : '依次点两个器材即可连接'
 }
 
 function refreshLinks() {
@@ -571,7 +585,9 @@ function refreshLinks() {
     color: LINK_BY_ID[link.type]?.color || '#8a9a94',
     text: link.type === 'pulleyRope'
       ? `绕滑轮：${link.a.label} ↔ ${link.b.label}`
-      : `${LINK_BY_ID[link.type].label}：${link.a.label} ↔ ${link.b?.label || '转轴'}`
+      : link.type === 'weld'
+        ? `固连：${link.b.label} ↔ ${link.a.label}`
+        : `${LINK_BY_ID[link.type].label}：${link.a.label} ↔ ${link.b?.label || '转轴'}`
   }))
 }
 
@@ -594,6 +610,40 @@ function handleLinkClick(handle) {
     const result = world.pin(handle)
     linkTip.value = result.error || `${handle.label} 已固定在当前位置`
     if (!result.error) refreshLinks()
+    return
+  }
+
+  // 贴合 / 固连：先点被放的器材，再点托住它的那件
+  if (linkTool.value === 'place' || linkTool.value === 'weld') {
+    const pending = linkPending.value
+    if (!pending) {
+      if (handle.part.static) {
+        linkTip.value = '先点要放上去的器材（物块、小球、小车…）'
+        return
+      }
+      linkPending.value = handle
+      world.highlight(handle)
+      linkTip.value = `已选 ${handle.label}，再点它要放上去的器材`
+      return
+    }
+    if (pending === handle) {
+      linkTip.value = '换一件器材作为支撑面'
+      return
+    }
+    const result = linkTool.value === 'weld'
+      ? world.weld(pending, handle)
+      : world.placeOn(pending, handle)
+    if (result.error) {
+      linkTip.value = result.error
+      return
+    }
+    linkTip.value = linkTool.value === 'weld'
+      ? `${pending.label} 已固连在 ${handle.label} 上，作为整体运动`
+      : `${pending.label} 已放到 ${handle.label} 上`
+    linkPending.value = null
+    world.highlight(null)
+    world.clearGuide()
+    refreshLinks()
     return
   }
   if (linkTool.value === 'pulleyRope') {
@@ -687,15 +737,14 @@ function advance(dt) {
   if (isFree.value) {
     if (!world) return
     if (playing.value) {
+      // 外力先登记再步进：world 自己在每个物理子步施加，避免被 cannon 的清零吃掉一半
+      if (world.selected) world.applyForce(params.direction, params.force)
       world.step(Math.min(dt, 0.05) * speed.value)
-      world.sync()
-      const sel = world.selected
-      if (sel && params.force > 0 && sel.body.mass > 0) {
-        world.applyForce(params.direction, params.force)
-      }
       freeClock += Math.min(dt, 0.05) * speed.value
       timeLabel.value = freeClock.toFixed(2)
     }
+    // 暂停时也要同步：拖拽是外部直接改刚体位姿，不同步画面就不跟手
+    world.sync()
     // 读数节流，避免每帧触发一次响应式更新
     const now = performance.now()
     if (selectedHandle.value && now - lastFreeReadout > 120) {
@@ -799,6 +848,18 @@ function onPointerMove(event) {
   if (!world) return
   if (world.dragging) {
     toPointer(event)
+    // 先看指针是否落在别的器材上：落在哪就贴到哪，这是「物块放到斜面/小车上」的主路径
+    const others = world.handles.filter(item => item !== world.dragging).map(item => item.mesh).filter(Boolean)
+    const hits = others.length ? raycaster.intersectObjects(others, true) : []
+    const target = hits.length ? world.findByObject(hits[0].object) : null
+    if (target) {
+      world.hover(target)
+      s3d.renderer.domElement.style.cursor = 'copy'
+      if (world.dragOnto(hits[0])) return
+    } else {
+      world.hover(null)
+    }
+    // 没落到器材上：在抓取高度的水平面里平移
     if (raycaster.ray.intersectPlane(dragPlane, dragPoint)) world.dragTo(dragPoint)
     return
   }
@@ -836,8 +897,14 @@ function updateGuide() {
 
 function onPointerUp() {
   if (!world) return
+  const wasDragging = !!world.dragging
   world.endDrag()
-  if (s3d) s3d.controls.enabled = true
+  if (s3d) {
+    s3d.controls.enabled = true
+    s3d.renderer.domElement.style.cursor = ''
+  }
+  // 拖动固连件会顺手拆掉固连，列表要跟着更新
+  if (wasDragging) refreshLinks()
 }
 
 /* ------------------------------------------------------------------ 生命周期 */
@@ -989,6 +1056,7 @@ watch(
 .readouts em { margin-left: 3px; color: #6c7d77; font-size: 10px; font-style: normal; font-weight: 600; }
 
 .empty { color: #8a9791; font-size: 11.5px; line-height: 1.6; }
+.fric-note { margin: -1px 0 7px; color: #9a7a4e; font-size: 11px; line-height: 1.5; }
 .table-scroll { max-height: 168px; overflow: auto; }
 .data-table { width: 100%; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; }
 .data-table th, .data-table td { padding: 5px 6px; border-bottom: 1px solid #eef2f0; text-align: right; white-space: nowrap; }
