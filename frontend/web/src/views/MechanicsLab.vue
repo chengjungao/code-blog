@@ -48,6 +48,12 @@
 
         <div v-if="isFree" class="free-tools">
           <div class="free-row">
+            <button
+              class="tool hold"
+              :class="{ on: holdMode }"
+              :title="holdMode ? '重力已关，器材悬在原地。点这里恢复重力，开始按真实受力运动' : '回到摆放模式：关掉重力，器材停在原处不再掉落'"
+              @click="toggleHold"
+            >{{ holdMode ? '⚖ 受力 0 → 放手' : '⚖ 受力开 → 冻结' }}</button>
             <button class="tool" :class="{ on: drawerOpen }" @click="drawerOpen = !drawerOpen">＋ 器材</button>
             <button class="tool" :class="{ on: linkMode }" @click="toggleLinkMode">{{ linkMode ? '✓ 结束连接' : '连接器材' }}</button>
             <button class="tool" @click="undoFree">撤销</button>
@@ -55,6 +61,10 @@
             <button class="tool" @click="saveRig">保存方案</button>
             <button class="tool" :disabled="!rigMeta" @click="loadRig">读取{{ rigMeta ? `（${rigMeta.count} 件）` : '' }}</button>
           </div>
+
+          <p v-if="holdMode" class="hold-note">
+            摆放模式：受力已置 0，器材悬在原地不会掉、不会滑。先摆位、贴合、固连，摆稳了点「开始受力」。
+          </p>
 
           <div v-if="drawerOpen" class="drawer">
             <div v-for="group in PART_GROUPS" :key="group.key" class="drawer-group">
@@ -121,7 +131,7 @@
               <div v-if="canLaunch" class="launch-box">
                 <div class="launch-head">
                   <b>初速度</b>
-                  <button class="mini" @click="fireSelected">发射</button>
+                  <button class="mini" @click="fireSelected">{{ holdMode ? '装填' : '发射' }}</button>
                 </div>
                 <label class="slider">
                   <span>v₀ <b>{{ launchSpeed }} m/s</b></span>
@@ -131,14 +141,18 @@
                   <span>仰角 <b>{{ launchAngle }}°</b></span>
                   <input v-model.number="launchAngle" type="range" min="-30" max="90" step="5" />
                 </label>
-                <p class="fric-note">沿 +x 方向抛出，0° 为水平。<b>重置</b>会用同一个初速度再抛一次。</p>
+                <p class="fric-note">
+                  沿 +x 方向抛出，0° 为水平。<b>重置</b>会用同一个初速度再抛一次。
+                  <template v-if="holdMode">摆放模式下先「装填」，点「开始受力」才真正射出。</template>
+                </p>
               </div>
             </template>
             <label class="slider">
               <span>水平外力 F <b>{{ params.force }} N</b></span>
-              <input v-model.number="params.force" type="range" min="0" max="120" step="2" />
+              <input v-model.number="params.force" type="range" min="0" max="120" step="2" :disabled="holdMode" />
             </label>
-            <p v-if="selectedHandle && staticLimit > 0" class="fric-note">
+            <p v-if="holdMode" class="fric-note">摆放模式下物理暂停，外力不生效；点「开始受力」后再调。</p>
+            <p v-else-if="selectedHandle && staticLimit > 0" class="fric-note">
               静摩擦上限 μmg ≈ {{ staticLimit }} N{{ params.force <= staticLimit ? '，当前 F 推不动它' : '' }}
             </p>
             <label class="slider">
@@ -227,7 +241,9 @@
       <div class="analysis-grid">
         <div class="info-card">
           <h3>当前研究对象受力</h3>
-          <p v-if="!shownForces.length" class="empty">选一件器材，这里会列出它此刻受到的每一个力（引擎实测值）。</p>
+          <p v-if="!shownForces.length" class="empty">
+            {{ isFree && holdMode ? '摆放模式：受力已置 0。点「开始受力」后，这里会列出引擎实测的每一个力。' : '选一件器材，这里会列出它此刻受到的每一个力（引擎实测值）。' }}
+          </p>
           <div class="force-list">
             <span v-for="item in shownForces" :key="item.name">
               <i :style="{ background: item.color }"></i>
@@ -277,6 +293,8 @@ const readings = shallowRef([])
 const timeLabel = ref('0.00')
 const records = ref([])
 const selectedLabel = ref('')
+/** 摆放模式：重力关着，器材悬在原地不会掉，先摆稳再「开始受力」 */
+const holdMode = ref(false)
 
 const params = reactive({ ...DEFAULT_PARAMS })
 
@@ -354,10 +372,11 @@ const ANCHOR_KEY = {
 
 /** 自由搭建没有固定公式，给一份说明型结论，避免右侧与下方出现空白 */
 const FREE_RESULT = {
-  summary: '自由搭建：器材受真实重力，会落地、堆叠、碰撞；器材之间可以贴合、固连，也可以用绳、杆、弹簧、铰链连起来。',
-  motion: '拖动器材摆位，松手后恢复动力学；拖到别的器材上会贴到那一面；选中器材后可以施加水平外力、设定初速度，并直接看它的受力图。',
+  summary: '自由搭建：先摆器材（受力 0，怎么摆都不掉），点「开始受力」后受真实重力，会落地、堆叠、碰撞；器材之间可以贴合、固连，也可以用绳、杆、弹簧、铰链连起来。',
+  motion: '摆放模式下器材悬在原地：拖动摆位、拖到别的器材上会贴到那一面、固连、连绳都不会被重力打扰。点「开始受力」放手；选中器材可以施加水平外力、设定初速度，并直接看它的受力图。',
   equationTitle: '搭建与连接',
   equations: [
+    '摆放模式：重力置 0，器材静止不动；点「开始受力」恢复 g = 9.8 m/s²',
     '受力：重力、支持力、摩擦力、绳张力都是引擎当步的实测值，可逐项对 N = mg、f = μN 核',
     '贴合：底面贴到另一件器材的表面上，斜面会让物块跟着倾斜',
     '斜面：tanθ > μ 时下滑（临界角 arctan μ，随左侧滑块实时变化），小球则一直滚下',
@@ -401,12 +420,17 @@ const shownForces = computed(() => (isFree.value ? forceRows.value : resolvedFor
 const criticalAngle = computed(() => Math.round((Math.atan(muValue.value) * 180) / Math.PI))
 
 const statusText = computed(() => {
-  if (isFree.value) return playing.value ? '物理运行中' : '已暂停'
+  if (isFree.value) {
+    if (holdMode.value) return '摆放模式 · 受力 0'
+    return playing.value ? '物理运行中' : '已暂停'
+  }
   if (finished.value) return '已到达终点'
   return playing.value ? '模拟运行中' : '实验已暂停'
 })
 
 const playLabel = computed(() => {
+  // 自由搭建在摆放模式下，播放键就是「放手」
+  if (isFree.value && holdMode.value) return '▶ 开始受力'
   if (finished.value) return '↻ 重播'
   return playing.value ? 'Ⅱ 暂停' : '▶ 播放'
 })
@@ -435,11 +459,16 @@ function loadScene(id) {
   linkPending.value = null
   linkTip.value = ''
   linkRows.value = []
+  holdMode.value = false
 
   if (id === 'free') {
     world = createFreeWorld({ kit: s3d.kit, root: s3d.kit.root })
     // 换场景不丢用户调好的摩擦系数
     world.setFriction(muValue.value)
+    // 一进场地先别掉：关重力摆位，摆稳了点「开始受力」
+    world.setGravity(false)
+    holdMode.value = true
+    playing.value = false
   }
   handles = next.mount(s3d.kit, params)
   next.refresh?.(handles, params)
@@ -474,6 +503,11 @@ function applyState(time) {
 /* ------------------------------------------------------------------ 播放控制 */
 
 function togglePlay() {
+  // 自由搭建的摆放模式下，播放键就是「放手」：开重力，一切按真实受力来
+  if (isFree.value && holdMode.value) {
+    startGravity()
+    return
+  }
   if (finished.value) {
     resetClock()
     playing.value = true
@@ -483,8 +517,50 @@ function togglePlay() {
   playing.value = !playing.value
 }
 
+/** 放手：重力恢复，器材开始按真实受力运动 */
+function startGravity() {
+  if (!world) return
+  holdMode.value = false
+  world.setGravity(true)
+  playing.value = true
+  if (linkTip.value.includes('受力 0')) linkTip.value = ''
+}
+
+/** 冻结：回到摆放模式，器材悬在原地不再动，可以继续摆 */
+function holdStill() {
+  if (!world) return
+  holdMode.value = true
+  world.setGravity(false)
+  playing.value = false
+}
+
+function toggleHold() {
+  if (!isFree.value) return
+  if (holdMode.value) startGravity()
+  else holdStill()
+}
+
 function stepOnce() {
-  if (isFree.value || !scene.value.model) return
+  if (isFree.value) {
+    if (!world) return
+    // 摆放模式下单步 = 放手后走一帧，用来卡在「刚开始动」的瞬间看受力
+    if (holdMode.value) {
+      holdMode.value = false
+      world.setGravity(true)
+    }
+    playing.value = false
+    world.applyForce(params.direction, params.force)
+    world.step(STEP * speed.value)
+    freeClock += STEP * speed.value
+    timeLabel.value = freeClock.toFixed(2)
+    world.sync()
+    if (selectedHandle.value) {
+      readings.value = world.readout(selectedHandle.value)
+      forceRows.value = forceRowsOf(selectedHandle.value)
+    }
+    return
+  }
+  if (!scene.value.model) return
   playing.value = false
   const duration = scene.value.model.duration(params)
   tau = Math.min(duration, tau + STEP)
@@ -497,7 +573,8 @@ function resetSim() {
   resetClock()
   if (isFree.value) {
     world?.reset()
-    playing.value = true
+    // 摆放模式下重置完还是停着；已经受力的话重新跑
+    playing.value = !holdMode.value
     return
   }
   applyState(0)
@@ -529,8 +606,9 @@ function addPart(partId) {
   const slot = freeCount++
   const at = { x: ((slot % 4) - 1.5) * 2.2, z: (Math.floor(slot / 4) % 3 - 1) * 2.2 }
   if (!part.static) {
-    // 从「静置高度」稍微抬高一点放下，而不是从 2.6 m 砸下来弹得到处滚
-    at.y = (world.sitHeight?.(part) ?? 0) + 0.02
+    // 从「静置高度」稍微抬高一点放下，而不是从 2.6 m 砸下来弹得到处滚；
+    // 摆放模式下不用抬高，直接贴着台面放
+    at.y = (world.sitHeight?.(part) ?? 0) + (holdMode.value ? 0 : 0.02)
   } else if (partId === 'pulley') {
     at.y = 2.2
   }
@@ -539,7 +617,8 @@ function addPart(partId) {
   if (!handle) return
   world.select(handle)
   selectHandle(handle)
-  if (!playing.value) playing.value = true
+  // 摆放模式下加器材不会让场地开始跑，可以一件件慢慢加
+  if (!holdMode.value && !playing.value) playing.value = true
 }
 
 function selectHandle(handle) {
@@ -565,7 +644,9 @@ function forceRowsOf(handle) {
 function fireSelected() {
   if (!selectedHandle.value || !world) return
   world.setLaunch(selectedHandle.value, launchSpeed.value, launchAngle.value)
-  playing.value = true
+  // 摆放模式下先装填好，等「开始受力」再飞，眼球能跟上
+  if (holdMode.value) linkTip.value = `已装填 v₀ = ${launchSpeed.value.toFixed(1)} m/s、仰角 ${launchAngle.value}°，点「开始受力」发射`
+  else playing.value = true
   selectHandle(selectedHandle.value)
 }
 
@@ -614,6 +695,9 @@ function clearFree() {
   selectHandle(null)
   linkRows.value = []
   linkPending.value = null
+  // 清空就是重新搭：回到受力 0，新加的器材不会一放上来就掉
+  resetClock()
+  holdStill()
 }
 
 /* --------------------------------------------------------- 方案保存/读取 */
@@ -669,7 +753,10 @@ function loadRig() {
   selectHandle(null)
   refreshLinks()
   muValue.value = world.friction
-  linkTip.value = `读回 ${out.count} 件器材，点播放就能跑`
+  // 读回也先停在摆放模式：看清装置再放手，跟示范一个节奏
+  resetClock()
+  holdStill()
+  linkTip.value = `读回 ${out.count} 件器材（受力 0），点「开始受力」放手`
 }
 
 function loadDemo(id) {
@@ -687,9 +774,11 @@ function loadDemo(id) {
     world.select(target)
     selectHandle(target)
   }
-  if (!playing.value) playing.value = true
+  // 先摆好、受力 0：看清装置再放手，否则物块还没看清就从斜面上滑走了
+  resetClock()
+  holdStill()
   // 把这张示范的说明摆到台面上，不用去猜悬停提示
-  linkTip.value = `${demo.label}：${demo.hint}`
+  linkTip.value = `${demo.label}：${demo.hint}（已摆好，点「开始受力」放手）`
 }
 
 /* ------------------------------------------------------------ 连接交互 */
@@ -873,7 +962,8 @@ function advance(dt) {
 
   if (isFree.value) {
     if (!world) return
-    if (playing.value) {
+    // 摆放模式只同步画面：重力关着、物理也不步进，器材就定在你放的位置
+    if (playing.value && !holdMode.value) {
       // 外力先登记再步进：world 自己在每个物理子步施加，避免被 cannon 的清零吃掉一半
       if (world.selected) world.applyForce(params.direction, params.force)
       world.step(Math.min(dt, 0.05) * speed.value)
@@ -1144,6 +1234,10 @@ watch(
 .tool { height: 28px; padding: 0 9px; border: 1px solid #d5e1da; border-radius: 6px; background: #fff; color: #2d433c; font-size: 11px; font-weight: 750; cursor: pointer; }
 .tool:hover { border-color: var(--color-accent); color: var(--color-accent); }
 .tool.on { border-color: var(--color-accent); background: var(--color-accent); color: #fff; }
+/* 摆放模式用琥珀色：表示「还没开始」，和运行中的绿色状态区分开 */
+.tool.hold.on { border-color: #c08a2c; background: #c08a2c; color: #fff; }
+.tool.hold.on:hover { border-color: #a9761f; color: #fff; }
+.hold-note { margin: 0; padding: 6px 9px; border: 1px solid #ebd6a8; border-radius: 7px; background: #fdf7e9; color: #8a6412; font-size: 10.5px; line-height: 1.5; pointer-events: auto; }
 .drawer { display: flex; flex-direction: column; gap: 9px; padding: 10px; border: 1px solid #dbe6e0; border-radius: 10px; background: #ffffffF7; box-shadow: 0 10px 26px #16231f1f; max-height: 322px; overflow: auto; pointer-events: auto; }
 .drawer-group { display: flex; flex-direction: column; gap: 6px; }
 .drawer-head { display: flex; align-items: baseline; gap: 6px; }

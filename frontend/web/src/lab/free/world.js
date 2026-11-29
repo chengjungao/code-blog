@@ -97,6 +97,12 @@ export function createFreeWorld({ kit, root, onEvent }) {
   // 于是搭好斜面却发现「μ 明明显示 0.4，物块却在滑」
   let frictionMu = DEFAULT_FRICTION
 
+  /**
+   * 重力开关。搭建阶段重力是关着的：器材悬在原地不动，可以慢慢摆位、贴合、固连，
+   * 摆稳了再「开始受力」。默认开着，Node 自检脚本照旧按真实重力跑。
+   */
+  let gravityOn = true
+
   const bodyMaterial = new CANNON.Material('body')
   const groundMaterial = new CANNON.Material('ground')
   /**
@@ -810,7 +816,8 @@ export function createFreeWorld({ kit, root, onEvent }) {
       if (!target) return 0
       const weld = links.find(item => item.type === 'weld' && item.b === target)
       const body = (weld ? weld.a : target).body
-      return frictionMu * G * body.mass
+      // 摆放模式下没有正压力，静摩擦上限自然是 0
+      return gravityOn ? frictionMu * G * body.mass : 0
     },
 
     /** 整体摩擦系数：地面与器材之间同时生效，临界角 = arctan μ；μ = 0 就是光滑水平面 */
@@ -824,6 +831,37 @@ export function createFreeWorld({ kit, root, onEvent }) {
 
     get friction() {
       return frictionMu
+    },
+
+    /* ------------------------------------------------------ 重力开关（摆放模式） */
+
+    /**
+     * 关掉重力 = 摆放模式：器材悬在原地，怎么摆都不会掉、不会滑。
+     * 同时把残余速度抹掉 —— 正在落下的器材会当场停住，不会带着速度继续滑。
+     * 打开重力就是「放手」，一切按真实受力来。
+     */
+    setGravity(on) {
+      const next = !!on
+      if (next === gravityOn) return gravityOn
+      gravityOn = next
+      world.gravity.set(0, next ? -G : 0, 0)
+      for (const handle of handles) {
+        const body = handle.body
+        if (!body) continue
+        if (!next) {
+          body.velocity.setZero()
+          body.angularVelocity.setZero()
+          handle.lastVelocity.setZero()
+          handle.accel.setZero()
+        }
+        // 零重力下睡着也行，但唤醒一下保证接触/读数立刻恢复
+        body.wakeUp()
+      }
+      return gravityOn
+    },
+
+    get gravityOn() {
+      return gravityOn
     },
 
     /* -------------------------------------------------------- 初速度 */
@@ -1154,7 +1192,8 @@ export function createFreeWorld({ kit, root, onEvent }) {
       const list = []
 
       const mass = api.massOf(target)
-      if (mass > 0) list.push({ id: 'gravity', name: '重力 mg', mag: mass * G, dir: [0, -1, 0], color: FORCE_COLORS.gravity })
+      // 摆放模式（重力关）下受力就是 0，面板上不该还挂着一个 mg
+      if (gravityOn && mass > 0) list.push({ id: 'gravity', name: '重力 mg', mag: mass * G, dir: [0, -1, 0], color: FORCE_COLORS.gravity })
 
       const contact = collectContact(body)
       const normal = vecOf(contact.normal)
