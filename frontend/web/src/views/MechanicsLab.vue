@@ -688,6 +688,8 @@ function loadDemo(id) {
     selectHandle(target)
   }
   if (!playing.value) playing.value = true
+  // 把这张示范的说明摆到台面上，不用去猜悬停提示
+  linkTip.value = `${demo.label}：${demo.hint}`
 }
 
 /* ------------------------------------------------------------ 连接交互 */
