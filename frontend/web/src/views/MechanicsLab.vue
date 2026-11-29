@@ -1347,6 +1347,11 @@ watch(
   .scene-cards { grid-template-columns: repeat(2, 1fr); }
   .scene-host { height: 380px; }
   .free-tools { position: static; width: auto; max-width: none; margin: 0 12px 8px; pointer-events: auto; }
+  /* 播放条在窄屏同样回到文档流。
+     absolute 时它被钉在卡片底部（bottom: 12px），而自由搭建那排按钮已经改成 static 排在画布下方，
+     两者会在卡片底部叠在一起——就是「+ 器材 / 连接器材 / 撤销 / 清空」被播放条压住的那一幕。
+     回到文档流后按 DOM 顺序排在 free-tools 之后，卡片高度自然撑开，互不遮挡。 */
+  .playbar { position: static; margin: 10px 12px 12px; }
   .drawer { max-height: 260px; }
   .library-head, .section-heading { flex-direction: column; align-items: start; gap: 8px; }
   .force-list { grid-template-columns: 1fr; }
