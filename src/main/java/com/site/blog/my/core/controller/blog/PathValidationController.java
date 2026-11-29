@@ -38,7 +38,11 @@ public class PathValidationController {
             "/message",
             "/categories",
             "/link",
-            "/about"
+            "/about",
+            // 力学实验室：前端 main.js 挂载的独立工具页。
+            // 漏了这条的后果不是「软 404」而是硬 404 —— nginx 的 auth_request 拿不到 200
+            // 就把请求转成 404，站内点进去正常、直接刷新或从外部点链接就 404。
+            "/mechanics"
     ));
 
     /**
