@@ -147,10 +147,10 @@
             </label>
             <label class="slider">
               <span>摩擦系数 μ <b>{{ muValue.toFixed(2) }}</b></span>
-              <input :value="muValue" type="range" min="0.05" max="0.9" step="0.05" @input="onFriction" />
+              <input :value="muValue" type="range" min="0" max="0.9" step="0.05" @input="onFriction" />
             </label>
             <p class="fric-note">
-              地面与器材之间同一档 μ：斜面下滑临界角 arctan μ ≈ {{ criticalAngle }}°；平地推物块要 F > μmg。
+              地面与器材之间同一档 μ：斜面下滑临界角 arctan μ ≈ {{ criticalAngle }}°，μ = 0 即光滑水平面。平地推物块要 F > μmg。
             </p>
           </template>
 
@@ -174,7 +174,10 @@
           </ul>
           <div class="demo-strip">
             <span>示范组合</span>
-            <button v-for="demo in DEMOS" :key="demo.id" :title="demo.hint" @click="loadDemo(demo.id)">{{ demo.label }}</button>
+            <template v-for="group in DEMO_GROUPS" :key="group.key">
+              <em class="demo-group">{{ group.label }}</em>
+              <button v-for="demo in group.items" :key="demo.id" :title="demo.hint" @click="loadDemo(demo.id)">{{ demo.label }}</button>
+            </template>
           </div>
         </section>
 
@@ -256,7 +259,7 @@ import { SCENES, SCENE_BY_ID, DEFAULT_PARAMS } from '../lab/scenes/index.js'
 import { createScene3D } from '../lab/render/scene3d.js'
 import { createFreeWorld } from '../lab/free/world.js'
 import { PARTS, PART_GROUPS, LINK_TOOLS, LINK_BY_ID } from '../lab/free/parts.js'
-import { DEMOS, DEMO_BY_ID } from '../lab/free/presets.js'
+import { DEMO_GROUPS, DEMO_BY_ID } from '../lab/free/presets.js'
 import { CONTROLS, formatParamValue } from '../lab/controls.js'
 import { setPageMeta } from '../utils/seo'
 
@@ -676,6 +679,8 @@ function loadDemo(id) {
   freeCount = 0
   linkRows.value = []
   const out = demo.build(world)
+  // 有的示范为了看清动量守恒会把 μ 调到 0（光滑面），滑块要如实反映
+  muValue.value = world.friction
   refreshLinks()
   const target = out?.focus
   if (target) {
@@ -1160,8 +1165,9 @@ watch(
 .link-list i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .link-list span { flex: 1; }
 .link-list button { height: 20px; padding: 0 6px; border: 1px solid #e7cdc8; border-radius: 5px; background: #fff; color: #b3443a; font-size: 10px; font-weight: 700; cursor: pointer; }
-.demo-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 10px; padding-top: 9px; border-top: 1px dashed #e2e9e5; }
+.demo-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; max-height: 118px; overflow-y: auto; margin-top: 10px; padding: 9px 2px 0 0; border-top: 1px dashed #e2e9e5; }
 .demo-strip span { color: #7b8b85; font-size: 10px; font-weight: 800; }
+.demo-group { margin: 0 1px 0 3px; padding: 1px 5px; border-radius: 4px; background: #eef4f1; color: #6d8880; font-size: 9.5px; font-style: normal; font-weight: 800; letter-spacing: .02em; }
 .demo-strip button { height: 23px; padding: 0 8px; border: 1px solid #d5e1da; border-radius: 5px; background: #fff; color: #3c5a51; font-size: 10.5px; font-weight: 700; cursor: pointer; }
 .demo-strip button:hover { border-color: var(--color-accent); color: var(--color-accent); }
 

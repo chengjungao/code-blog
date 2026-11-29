@@ -23,9 +23,8 @@ const clamp = (v, min, max) => Math.min(max, Math.max(min, v))
 const FIXED_DT = 1 / 120
 const MAX_SUB_STEPS = 4
 
-/** 默认摩擦系数：地面与器材之间用同一档，UI 可以整体调（临界角 = arctan μ） */
+/** 默认摩擦系数：地面与器材之间用同一档，UI 可以整体调（临界角 = arctan μ，μ=0 就是光滑） */
 const DEFAULT_FRICTION = 0.4
-let frictionMu = DEFAULT_FRICTION
 
 /** 受力箭头的配色：与屏幕上读数列一一对应 */
 export const FORCE_COLORS = {
@@ -93,6 +92,10 @@ export function createFreeWorld({ kit, root, onEvent }) {
   world.allowSleep = true
   world.solver.iterations = 14
   world.broadphase = new CANNON.SAPBroadphase(world)
+
+  // 摩擦系数属于「这一个场地」：以前放模块级变量，新建场地会继承上一场设的值，
+  // 于是搭好斜面却发现「μ 明明显示 0.4，物块却在滑」
+  let frictionMu = DEFAULT_FRICTION
 
   const bodyMaterial = new CANNON.Material('body')
   const groundMaterial = new CANNON.Material('ground')
@@ -810,9 +813,9 @@ export function createFreeWorld({ kit, root, onEvent }) {
       return frictionMu * G * body.mass
     },
 
-    /** 整体摩擦系数：地面与器材之间同时生效，临界角 = arctan μ */
+    /** 整体摩擦系数：地面与器材之间同时生效，临界角 = arctan μ；μ = 0 就是光滑水平面 */
     setFriction(mu) {
-      frictionMu = clamp(mu, 0.05, 0.9)
+      frictionMu = clamp(mu, 0, 0.9)
       groundContact.friction = frictionFor(frictionMu)
       bodyContact.friction = frictionFor(frictionMu)
       for (const handle of handles) handle.body.wakeUp()
