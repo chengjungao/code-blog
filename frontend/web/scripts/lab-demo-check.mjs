@@ -309,6 +309,28 @@ function build(id) {
   world.clear()
 }
 
+/* ------------------------------------------------ 全部示范都能一键搭起来 */
+
+{
+  const broken = []
+  for (const demo of DEMOS) {
+    const world = createFreeWorld({ kit: makeKit(), root: new THREE.Group() })
+    try {
+      const out = demo.build(world)
+      if (!world.handles.length) broken.push(`${demo.label}（没放出器材）`)
+      if (out?.focus && !out.focus.body) broken.push(`${demo.label}（focus 不是器材）`)
+    } catch (error) {
+      broken.push(`${demo.label}（${error.message}）`)
+    }
+    world.clear()
+  }
+  check(
+    '全部示范一键可搭（build 不抛错、都放了器材）',
+    broken.length === 0,
+    broken.length ? broken.join('；') : `${DEMOS.length} 个示范全部通过`
+  )
+}
+
 /* ------------------------------------------------------------------ 汇总 */
 
 const failed = results.filter(item => !item.ok)

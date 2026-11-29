@@ -131,6 +131,38 @@ export const DEMOS = [
       return { focus: block }
     }
   },
+  {
+    id: 'conveyorExam',
+    group: 'slope',
+    label: '传送带·轻放（真题）',
+    hint: '带长 2.6 m、带速 2 m/s、μ=0.2：轻放后 a = μg = 2 m/s² 匀加速 1 s 走 1 m，共速后再匀速 0.8 s，全程 1.8 s',
+    build(world) {
+      // 真题数据：L=2.6 m、v=2 m/s、μ=0.2、轻放（v₀=0）
+      world.setFriction(0.2)
+      const conveyor = world.addPart('conveyor', { x: 0, y: 0, z: 0 })
+      world.setBeltSpeed(conveyor, 2)
+      const block = world.addPart('block', { x: -1.3, y: 0.7, z: 0 })
+      world.placeOn(block, conveyor)
+      return { focus: block }
+    }
+  },
+  {
+    id: 'inclineUpReturn',
+    group: 'slope',
+    label: '斜面·上滑返回（真题）',
+    hint: '37° 斜面、μ=0.5，物块以 4 m/s 沿斜面向上射出：上滑 0.8 m 后返回；上滑 a = g(sinθ+μcosθ) = 10，下滑 a = g(sinθ−μcosθ) = 2',
+    build(world) {
+      // 真题数据：θ=37°、μ=0.5、v₀=4 m/s 沿斜面向上
+      world.setFriction(0.5)
+      const incline = world.addPart('incline', { x: 0, z: 0 })
+      world.setAngle(incline, 37)
+      const block = world.addPart('block', { x: 2.2, y: 2.2, z: 0 })
+      world.placeOn(block, incline)
+      // 143° 就是「沿斜面向上的方向」：cos143° = -0.8、sin143° = 0.6
+      world.setLaunch(block, 4, 143)
+      return { focus: block }
+    }
+  },
 
   /* ------------------------------------------------ 三、连接体 */
   {

@@ -139,10 +139,10 @@
                 </label>
                 <label class="slider">
                   <span>仰角 <b>{{ launchAngle }}°</b></span>
-                  <input v-model.number="launchAngle" type="range" min="-30" max="90" step="5" />
+                  <input v-model.number="launchAngle" type="range" min="-180" max="180" step="5" />
                 </label>
                 <p class="fric-note">
-                  沿 +x 方向抛出，0° 为水平。<b>重置</b>会用同一个初速度再抛一次。
+                  沿 +x 方向抛出，0° 为水平、180° 为 −x、90° 竖直向上。<b>重置</b>会用同一个初速度再抛一次。
                   <template v-if="holdMode">摆放模式下先「装填」，点「开始受力」才真正射出。</template>
                 </p>
               </div>
