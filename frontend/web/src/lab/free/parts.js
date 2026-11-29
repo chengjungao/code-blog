@@ -411,32 +411,50 @@ export const PARTS = {
     restitution: 0.05,
     /** 带面速度，物理层在接触时把物体切向速度拉向它 */
     beltSpeed: 2.2,
-    build: () => {
+    /** 带长与倾角都会改几何，一改就得重建整台设备（见 world.rebuildPart） */
+    opts: { length: 3.6, angle: 0 },
+    build: (kit, opts = {}) => {
+      const length = opts.length ?? 3.6
+      const halfL = length / 2
       const group = new THREE.Group()
       group.userData.label = '传送带'
-      const belt = box(3.6, 0.08, 0.9, '#3f5459')
+      const belt = box(length, 0.08, 0.9, '#3f5459')
       belt.position.y = 0.28
       group.add(belt)
-      for (const x of [-1.72, 1.72]) {
+      for (const x of [-halfL + 0.08, halfL - 0.08]) {
         const roller = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.94, 14), mat('#8fa3a8', { metalness: 0.35 })))
         roller.rotation.x = Math.PI / 2
         roller.position.set(x, 0.16, 0)
         group.add(roller)
       }
-      for (const z of [-0.3, 0.3]) {
-        const leg = box(0.1, 0.28, 0.1, '#7f8f89')
-        leg.position.set(0, 0.14, z)
-        group.add(leg)
+      // 支腿按长度均布：长带子中间不能空着，否则看着像悬在空中
+      const legs = Math.max(2, Math.round(length / 1.5) + 1)
+      for (let i = 0; i < legs; i++) {
+        const x = -halfL + 0.28 + ((length - 0.56) * i) / (legs - 1)
+        for (const z of [-0.3, 0.3]) {
+          const leg = box(0.1, 0.28, 0.1, '#7f8f89')
+          leg.position.set(x, 0.14, z)
+          group.add(leg)
+        }
       }
       return group
     },
-    shapes: () => [
-      { type: 'box', half: [1.8, 0.12, 0.45], offset: [0, 0.2, 0] },
-      { type: 'box', half: [1.8, 0.14, 0.06], offset: [0, 0.2, 0.45] },
-      { type: 'box', half: [1.8, 0.14, 0.06], offset: [0, 0.2, -0.45] }
-    ],
+    shapes: (opts = {}) => {
+      const halfL = (opts.length ?? 3.6) / 2
+      return [
+        { type: 'box', half: [halfL, 0.12, 0.45], offset: [0, 0.2, 0] },
+        { type: 'box', half: [halfL, 0.14, 0.06], offset: [0, 0.2, 0.45] },
+        { type: 'box', half: [halfL, 0.14, 0.06], offset: [0, 0.2, -0.45] }
+      ]
+    },
     anchors: () => [{ id: 'surface', pos: [0, 0.36, 0] }],
-    pose: () => ({ position: { x: 0, y: 0, z: 0 }, euler: { x: 0, y: 0, z: 0 } })
+    pose: () => ({ position: { x: 0, y: 0, z: 0 }, euler: { x: 0, y: 0, z: 0 } }),
+    editable: [
+      { key: 'length', label: '带长', min: 1.6, max: 8, step: 0.2, unit: 'm' },
+      { key: 'angle', label: '倾角', min: 0, max: 40, step: 1, unit: '°' },
+      // 负值 = 带子反向运行（向下送），倾斜传送带的「两段加速度」题要用到
+      { key: 'beltSpeed', label: '带速', min: -6, max: 6, step: 0.1, unit: 'm/s' }
+    ]
   },
 
   pulley: {

@@ -87,6 +87,17 @@ function hitNormal(hit, out = new THREE.Vector3()) {
   return out
 }
 
+/**
+ * 传送带表面的速度矢量（沿带面方向）。
+ * 带子倾斜时带速也必须斜着走，否则物体会被「水平」往前送，看着像在爬坡。
+ * 只有 x/y 分量：带子的宽度方向不传送。
+ */
+function beltVelocity(handle) {
+  const speed = handle.beltSpeed ?? 2.2
+  const theta = ((handle.opts?.angle ?? 0) * Math.PI) / 180
+  return { x: speed * Math.cos(theta), y: speed * Math.sin(theta) }
+}
+
 export function createFreeWorld({ kit, root, onEvent }) {
   const world = new CANNON.World({ gravity: new CANNON.Vec3(0, -G, 0) })
   world.allowSleep = true
@@ -159,7 +170,8 @@ export function createFreeWorld({ kit, root, onEvent }) {
     }
     for (const belt of handles) {
       if (belt.partId !== 'conveyor' || !belt.body) continue
-      belt.body.velocity.set(belt.beltSpeed ?? 2.2, 0, 0)
+      const v = beltVelocity(belt)
+      belt.body.velocity.set(v.x, v.y, 0)
     }
     // 外力同理：只在外部 step 之后施加一次，会被下一个子步前的清零吃掉一半
     const body = push.target?.body
@@ -920,25 +932,69 @@ export function createFreeWorld({ kit, root, onEvent }) {
 
     /** 斜面角度这类几何参数：形状与姿态一起改，body 引用不变，连接不会断 */
     setAngle(handle, angle) {
-      if (!handle || handle.partId !== 'incline') return
+      if (!handle) return
+      const kind = handle.partId
+      if (kind !== 'incline' && kind !== 'conveyor') return
       handle.opts.angle = angle
-      const shapes = handle.part.shapes(handle.opts)
+      const theta = (angle * Math.PI) / 180
+      // 传送带转 +θ（左低右高）：带速 +v 才是「往坡上送」，跟课本图一致；
+      // 斜面沿用 -θ（左高右低），物块从右端滑下。
+      const spin = kind === 'conveyor' ? theta : -theta
+      handle.body.quaternion.setFromEuler(0, 0, spin)
+      // 抬到「最低点刚好落地」：转 θ 后最远端会往下沉 halfL·sinθ
+      handle.body.position.y =
+        kind === 'conveyor'
+          ? ((handle.opts.length ?? 3.6) / 2) * Math.sin(theta) + 0.01
+          : 3.1 * Math.sin(theta) + 0.08 * Math.cos(theta)
+      handle.body.aabbNeedsUpdate = true
+      if (handle.mesh) handle.mesh.rotation.z = spin
+      // 改完倾角就是「新的初始摆法」：重置要回到这个姿态，而不是加器材时的水平样子
+      handle.spawn.position.copy(handle.body.position)
+      handle.spawn.quaternion.copy(handle.body.quaternion)
+      api.sync(handle)
+      // 倾角变了，站在它上面的器材要重新贴一次面
+      for (const rider of handles) {
+        if (rider.support === handle) api.placeOn(rider, handle)
+      }
+    },
+
+    /**
+     * 按当前 opts 重建一件器材的几何与碰撞体。
+     * 带长这种会改形状的参数必须走这里：只换 mesh 会变成「看着变长了、碰撞还是短的」。
+     */
+    rebuildPart(handle) {
+      if (!handle) return
+      const old = handle.mesh
+      if (old) {
+        old.parent?.remove(old)
+        disposeTree(old)
+      }
+      const mesh = handle.part.build(kit, handle.opts)
+      if (mesh && !mesh.parent) root.add(mesh)
+      handle.mesh = mesh
       handle.body.shapes.length = 0
       handle.body.shapeOffsets.length = 0
       handle.body.shapeOrientations.length = 0
-      buildShapes(handle.body, shapes)
+      buildShapes(handle.body, handle.part.shapes(handle.opts))
       handle.body.updateBoundingRadius()
       handle.body.updateMassProperties()
-      const theta = (angle * Math.PI) / 180
-      const halfL = 3.1
-      const halfT = 0.08
-      handle.body.quaternion.setFromEuler(0, 0, -theta)
-      handle.body.position.y = halfL * Math.sin(theta) + halfT * Math.cos(theta)
+      // 选中框是按旧 mesh 建的，换完几何要重挂一次
+      if (selected === handle) api.highlight(handle)
+    },
+
+    /** 改带长：几何、碰撞体一起换，带上的物块重新贴面 */
+    setLength(handle, length) {
+      if (!handle || handle.partId !== 'conveyor') return
+      handle.opts.length = length
+      api.rebuildPart(handle)
+      const theta = ((handle.opts.angle ?? 0) * Math.PI) / 180
+      handle.body.quaternion.setFromEuler(0, 0, theta)
+      handle.body.position.y = (length / 2) * Math.sin(theta) + 0.01
       handle.body.aabbNeedsUpdate = true
-      const group = handle.mesh
-      if (group) group.rotation.z = -theta
+      if (handle.mesh) handle.mesh.rotation.z = theta
+      handle.spawn.position.copy(handle.body.position)
+      handle.spawn.quaternion.copy(handle.body.quaternion)
       api.sync(handle)
-      // 倾角变了，站在它上面的器材要重新贴一次面
       for (const rider of handles) {
         if (rider.support === handle) api.placeOn(rider, handle)
       }
@@ -969,6 +1025,7 @@ export function createFreeWorld({ kit, root, onEvent }) {
           quat: [num(handle.body.quaternion.x), num(handle.body.quaternion.y), num(handle.body.quaternion.z), num(handle.body.quaternion.w)],
           mass: num(api.massOf(handle)),
           angle: handle.opts?.angle ?? null,
+          length: handle.opts?.length ?? null,
           beltSpeed: handle.beltSpeed ?? null,
           launch: handle.launch ? { speed: num(handle.launch.speed), angle: num(handle.launch.angle) } : null,
           support: idx(handle.support)
@@ -994,7 +1051,8 @@ export function createFreeWorld({ kit, root, onEvent }) {
         const pos = item.pos || []
         const handle = api.addPart(item.partId, { x: pos[0] ?? 0, y: pos[1] ?? 0, z: pos[2] ?? 0 })
         if (!handle) continue
-        // 斜面倾角要按保存值重建形状，否则后面贴面算出来的高度是旧角度的
+        // 带长排在倾角前面：机身要抬多高是按带长算的，顺序反了会差半截
+        if (item.length != null) api.setLength(handle, item.length)
         if (item.angle != null) api.setAngle(handle, item.angle)
         if (item.beltSpeed != null) api.setBeltSpeed(handle, item.beltSpeed)
         made.push(handle)
@@ -1308,7 +1366,11 @@ export function createFreeWorld({ kit, root, onEvent }) {
       const tension = pick('tension')
       if (tension) rows.push({ label: '绳/杆力 T', value: tension.mag.toFixed(1), unit: 'N' })
       if (item.partId === 'incline') rows.push({ label: '倾角 θ', value: String(item.opts.angle ?? 30), unit: '°' })
-      if (item.partId === 'conveyor') rows.push({ label: '带速', value: (item.beltSpeed ?? 2.2).toFixed(1), unit: 'm/s' })
+      if (item.partId === 'conveyor') {
+        rows.push({ label: '带速', value: (item.beltSpeed ?? 2.2).toFixed(1), unit: 'm/s' })
+        rows.push({ label: '带长', value: (item.opts.length ?? 3.6).toFixed(1), unit: 'm' })
+        rows.push({ label: '倾角 θ', value: String(item.opts.angle ?? 0), unit: '°' })
+      }
       return rows
     },
 
@@ -1730,7 +1792,8 @@ export function createFreeWorld({ kit, root, onEvent }) {
       if (belt.partId !== 'conveyor' || !belt.body) continue
       belt.body.position.copy(belt.spawn.position)
       belt.body.quaternion.copy(belt.spawn.quaternion)
-      belt.body.velocity.set(belt.beltSpeed ?? 2.2, 0, 0)
+      const v = beltVelocity(belt)
+      belt.body.velocity.set(v.x, v.y, 0)
       belt.body.aabbNeedsUpdate = true
     }
   }

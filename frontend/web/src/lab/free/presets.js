@@ -147,6 +147,38 @@ export const DEMOS = [
     }
   },
   {
+    id: 'inclineBeltUp',
+    group: 'slope',
+    label: '倾斜传送带·上行',
+    hint: 'θ=37°、带速 2.2 m/s 向上、μ=0.9（大于 tan37°≈0.75）：物块轻放低端，先加速到带速，之后随带一起匀速上行',
+    build(world) {
+      world.setFriction(0.9)
+      const belt = world.addPart('conveyor', { x: 0, y: 0, z: 0 })
+      world.setLength(belt, 6.4)
+      world.setAngle(belt, 37)
+      world.setBeltSpeed(belt, 2.2)
+      const block = world.addPart('block', { x: -2.2, y: 1.2, z: 0 })
+      world.placeOn(block, belt)
+      return { focus: block }
+    }
+  },
+  {
+    id: 'inclineBeltDown',
+    group: 'slope',
+    label: '倾斜传送带·下行',
+    hint: 'θ=37°、带速 −3 m/s（向下）、μ=0.5（小于 tan37°）：物块放高端，先按 g(sinθ+μcosθ) 加速超过带速，之后摩擦反向、改按 g(sinθ−μcosθ) 加速',
+    build(world) {
+      world.setFriction(0.5)
+      const belt = world.addPart('conveyor', { x: 0, y: 0, z: 0 })
+      world.setLength(belt, 6.4)
+      world.setAngle(belt, 37)
+      world.setBeltSpeed(belt, -3)
+      const block = world.addPart('block', { x: 2.2, y: 1.6, z: 0 })
+      world.placeOn(block, belt)
+      return { focus: block }
+    }
+  },
+  {
     id: 'inclineUpReturn',
     group: 'slope',
     label: '斜面·上滑返回（真题）',

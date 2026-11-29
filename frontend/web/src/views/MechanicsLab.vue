@@ -127,6 +127,9 @@
                 />
               </label>
               <p v-if="!selectedEditable.length" class="empty">这件器材没有可调参数。</p>
+              <p v-else-if="selectedHandle?.partId === 'conveyor'" class="fric-note">
+                带子左低右高：带速为正 = 往坡上送，为负 = 往坡下送。倾角一改，带上的物块会自动重新贴面。
+              </p>
 
               <div v-if="canLaunch" class="launch-box">
                 <div class="launch-head">
@@ -380,6 +383,8 @@ const FREE_RESULT = {
     '受力：重力、支持力、摩擦力、绳张力都是引擎当步的实测值，可逐项对 N = mg、f = μN 核',
     '贴合：底面贴到另一件器材的表面上，斜面会让物块跟着倾斜',
     '斜面：tanθ > μ 时下滑（临界角 arctan μ，随左侧滑块实时变化），小球则一直滚下',
+    '传送带：带长、倾角、带速都可调（带速为负 = 反向/向下送）；带子倾斜时带速沿带面走',
+    '传送带上的物块：带纹相对滑动时 f = μN 会把它加速到与带共速，共速后摩擦力消失（μ < tanθ 时永远追不上，一直滑）',
     '初速度：选中器材设 v₀ 与仰角，重置后用同一初速度再抛一次',
     '固连：贴合后质量合并成一个整体，加速度按整体算',
     '外力：F 要超过静摩擦上限 μmg 才推得动',
@@ -660,7 +665,9 @@ function selectedValue(item) {
   const handle = selectedHandle.value
   if (!handle) return 0
   if (item.key === 'mass') return Math.round((world?.massOf?.(handle) ?? handle.body.mass) * 10) / 10
-  if (item.key === 'angle') return handle.opts.angle ?? 30
+  if (item.key === 'angle') return handle.opts.angle ?? 0
+  if (item.key === 'length') return Math.round((handle.opts.length ?? 3.6) * 10) / 10
+  if (item.key === 'beltSpeed') return Math.round((handle.beltSpeed ?? 2.2) * 10) / 10
   return item.min ?? 0
 }
 
@@ -670,6 +677,8 @@ function onSelectedParam(item, event) {
   const value = Number(event.target.value)
   if (item.key === 'mass') world.setMass(handle, value)
   else if (item.key === 'angle') world.setAngle(handle, value)
+  else if (item.key === 'length') world.setLength(handle, value)
+  else if (item.key === 'beltSpeed') world.setBeltSpeed(handle, value)
   selectHandle(handle)
 }
 

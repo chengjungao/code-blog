@@ -309,6 +309,65 @@ function build(id) {
   world.clear()
 }
 
+/* -------------------------------------------- 倾斜传送带：上行送 / 两段加速度 */
+
+{
+  const world = worldOf()
+  const demo = DEMO_BY_ID.inclineBeltUp
+  const out = demo.build(world)
+  const block = out.focus
+  world.select(block)
+  const theta = (37 * Math.PI) / 180
+  // 沿带面向上为正：带子左低右高，+x 就是上坡
+  const along = () => block.body.velocity.x * Math.cos(theta) + block.body.velocity.y * Math.sin(theta)
+
+  run(world, 0.6)
+  const v1 = along()
+  run(world, 0.8)
+  const aUp = (along() - v1) / 0.8
+  const aTheory = G * (0.9 * Math.cos(theta) - Math.sin(theta))
+  check(
+    '倾斜传送带上行：a = g(μcosθ − sinθ)',
+    near(aUp, aTheory, 0.35),
+    `实测 ${aUp.toFixed(2)} m/s²（理论 ${aTheory.toFixed(2)}）`
+  )
+
+  // 带子只有 6.4 m，跑到顶端就冲出去了 —— 共速要在还留在带上的时候看
+  run(world, 1.2)
+  check(
+    '倾斜传送带上行：最终与带共速 2.2 m/s 匀速上行',
+    near(along(), 2.2, 0.25) && block.body.velocity.y > 0.5,
+    `v∥ = ${along().toFixed(2)} m/s，vy = ${block.body.velocity.y.toFixed(2)}`
+  )
+  world.clear()
+}
+
+{
+  const world = worldOf()
+  const demo = DEMO_BY_ID.inclineBeltDown
+  const out = demo.build(world)
+  const block = out.focus
+  world.select(block)
+  const theta = (37 * Math.PI) / 180
+  // 沿带面向下为正（带子左低右高，下坡是 -x 方向）
+  const down = () => -(block.body.velocity.x * Math.cos(theta) + block.body.velocity.y * Math.sin(theta))
+
+  // 0.4 s 已经够从 0 冲过 3 m/s；再久物块就滑到带子外面去了
+  run(world, 0.4)
+  const overBelt = down() > 3
+  const v1 = down()
+  run(world, 0.6)
+  const aDown = (down() - v1) / 0.6
+  const aTheory = G * Math.sin(theta) - 0.5 * G * Math.cos(theta)
+  check('倾斜传送带下行：速度已超过带速（摩擦换向）', overBelt, `v下 = ${down().toFixed(2)} m/s（带速 3.0）`)
+  check(
+    '倾斜传送带下行：超过带速后 a = g(sinθ − μcosθ)',
+    near(aDown, aTheory, 0.35),
+    `实测 ${aDown.toFixed(2)} m/s²（理论 ${aTheory.toFixed(2)}）`
+  )
+  world.clear()
+}
+
 /* ------------------------------------------------ 全部示范都能一键搭起来 */
 
 {
