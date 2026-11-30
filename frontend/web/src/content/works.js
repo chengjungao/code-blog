@@ -1,5 +1,18 @@
 import picturebookCover from '../assets/works/picturebook-cover.jpg'
 import motionCover from '../assets/works/motion-cover.jpg'
+import aiSearchCover from '../assets/works/tech/ai-search-agent.jpg'
+import mcpPlatformCover from '../assets/works/tech/mcp-platform.jpg'
+import mcpBridgeCover from '../assets/works/tech/mcp-bridge.jpg'
+import ecommerceCover from '../assets/works/tech/ecommerce-search.jpg'
+import adsCover from '../assets/works/tech/ads-platform.jpg'
+import redisCover from '../assets/works/tech/redis-platform.jpg'
+import spdbCover from '../assets/works/tech/spdb-platform.jpg'
+import codeBlogCover from '../assets/works/tech/code-blog.jpg'
+import mechanicsCover from '../assets/works/tech/mechanics-lab.jpg'
+import stickerCover from '../assets/works/tech/sticker-studio.jpg'
+import bedtimeCover from '../assets/works/tech/bedtime-story.jpg'
+import songCover from '../assets/works/tech/song-for-someone.jpg'
+import switchCover from '../assets/works/tech/switch-net-fix.jpg'
 
 /**
  * 作品集数据源。
@@ -25,6 +38,8 @@ export const tracks = [
         period: '2025.12 ~ 2026.06',
         status: '已上线',
         featured: true,
+        cover: aiSearchCover,
+        coverAlt: '深色技术示意图：三层召回节点经管道汇入排序结果框',
         tags: ['LangGraph', 'Milvus', 'Gemma 微调', 'DSPy', 'MCP'],
         summary:
           '电商平台的下一代会话式商品搜索。把自然语言查询实时转成结构化检索指令，多路召回后返回商品，并支持多轮追问。',
@@ -46,6 +61,8 @@ export const tracks = [
         period: '2025.12 ~ 2026.02',
         status: '已交付',
         featured: true,
+        cover: mcpPlatformCover,
+        coverAlt: '深色技术示意图：密集插槽组成的工具注册面板分发到多个智能体节点',
         tags: ['Spring Boot', 'Redis Cluster', 'PostgreSQL', 'MCP 协议'],
         summary:
           '把公司内部 7000+ REST API 标准化封装成可发现、可调用的 MCP 工具服务，让内外部 Agent 即插即用。',
@@ -65,6 +82,8 @@ export const tracks = [
         type: '开源项目 · 协议桥接',
         period: '2026.09 起',
         status: '开源',
+        cover: mcpBridgeCover,
+        coverAlt: '深色技术示意图：两套异构结构之间的桥接与协议转换',
         tags: ['Java', 'OpenAPI 2.0 / 3.x', 'MCP 2026-07-28', 'RBAC'],
         summary:
           '把企业存量 Swagger / OpenAPI 批量翻译成可治理、可托管、可多集群发布的 MCP Server。注册即解析、配置即发布、调用即透传。',
@@ -86,6 +105,8 @@ export const tracks = [
         period: '2016.11 ~ 2026.06',
         status: '日均 1500 万 PV',
         featured: true,
+        cover: ecommerceCover,
+        coverAlt: '深色技术示意图：五层索引经排序管道输出排行结果',
         tags: ['Solr', 'Redis', 'Spark', 'Kafka', 'HBase', 'Milvus', 'K8S'],
         summary:
           '全站商品搜索引擎，覆盖 PC 与移动端全部搜索场景。十年里走过单体 → 分布式 → 微服务 → 双塔 + 多路召回 → AI Search 五轮架构。',
@@ -106,6 +127,8 @@ export const tracks = [
         type: '架构设计 · 广告系统',
         period: '2020.05 ~ 2021.12',
         status: '已上线',
+        cover: adsCover,
+        coverAlt: '深色技术示意图：广告位经竞价闸门落入页面版位',
         tags: ['Spring Boot', 'Solr', 'Redis', 'Spark', 'ClickHouse'],
         summary:
           '商品广告系统，为商家提供投放服务。按关键字和商品相关性召回广告，二次精排后投放到电商页面，含管理、投放和 BI 结算。',
@@ -120,6 +143,8 @@ export const tracks = [
         type: '平台建设 · 中间件',
         period: '2019.03 ~ 2019.09',
         status: '已交付',
+        cover: redisCover,
+        coverAlt: '深色技术示意图：分片节点环形排布与主从复制',
         tags: ['Redis Cluster', 'Spring Boot', 'Hystrix', 'Eureka'],
         summary:
           '集团统一的 Redis 服务，集运维、管理、监控、报警与 REST 服务于一体。',
@@ -138,6 +163,8 @@ export const tracks = [
         type: '大数据开发 · 银行',
         period: '2016.01 ~ 2016.11',
         status: '已交付',
+        cover: spdbCover,
+        coverAlt: '深色技术示意图：分层数据湖经查询网关返回结果',
         tags: ['Hadoop', 'Solr', 'HBase', 'MapReduce', 'Zookeeper'],
         summary:
           '全行级大数据查询平台，支撑风控、运营、客服等多条业务线，日均调用百万级。',
@@ -155,6 +182,8 @@ export const tracks = [
         type: '产品化项目 · 持续迭代',
         period: '持续',
         status: '运行中',
+        cover: codeBlogCover,
+        coverAlt: '深色技术示意图：站点版式线框与搜索入口',
         tags: ['Vue 3', 'Spring Boot', 'Solr', 'Docker'],
         summary:
           '你正在看的这个站。前后端分离，嵌入式 Solr 全文搜索加 HanLP 中文分词，Markdown 内容管理，还有前面的力学实验室。',
@@ -180,6 +209,8 @@ export const tracks = [
         status: '可在线体验',
         route: '/mechanics',
         featured: true,
+        cover: mechanicsCover,
+        coverAlt: '深色技术示意图：斜面上的受力矢量与抛物线轨迹',
         tags: ['Vue 3', 'Three.js', 'cannon-es', '高中物理'],
         summary:
           '在浏览器里搭高中力学的经典情景，实时看受力、公式推导和运动过程。自由搭建模式接刚体引擎，器材有质量、会落地、能碰撞。',
@@ -246,6 +277,8 @@ export const tracks = [
         type: '图像流水线',
         period: '2026.10',
         status: '已产出一整套',
+        cover: stickerCover,
+        coverAlt: '深色技术示意图：一张原图分叉成八帧表情网格',
         tags: ['Python', 'GIF', '透明底', '微信表情平台'],
         summary:
           '把一张照片里的主角，在本机做成一套能直接上传微信的动态表情包——8 张 240×240 透明底 GIF，加封面、面板图标、详情页横幅和提交清单。',
@@ -267,6 +300,8 @@ export const tracks = [
         type: '声音克隆 · 本地推理',
         period: '2026.10',
         status: '已产出音频',
+        cover: bedtimeCover,
+        coverAlt: '深色技术示意图：文字逐行转成声波再收束成扬声器',
         tags: ['Python', 'CosyVoice3', '零样本克隆', '本地离线'],
         summary:
           '把自己写的故事用你自己的声音念出来，垫上音乐，做成一段能直接放给孩子听的音频。录 15~28 秒，剩下的交给它。',
@@ -288,6 +323,8 @@ export const tracks = [
         type: '本地音乐生成',
         period: '2026.09',
         status: '可用',
+        cover: songCover,
+        coverAlt: '深色技术示意图：和弦网格落入波形与播放头',
         tags: ['Python', 'ACE-Step 1.5', 'RTX 4080', 'MIT'],
         summary:
           '在你自己电脑上出一首完整的歌。给风格和歌词，剩下的交给本地模型，不联网、不限时长、不传数据出去。',
@@ -307,6 +344,8 @@ export const tracks = [
         type: '协议逆向 · 小工具',
         period: '2026.11',
         status: '开源 · 2 star',
+        cover: switchCover,
+        coverAlt: '深色技术示意图：一条链路穿过三个自检节点',
         tags: ['Python', '纯标准库', 'DNS', 'GitHub Actions'],
         summary:
           '腾讯 2026-05 关停国行 Switch 全部网络服务后，主机永远显示「互联网：未连接」。在局域网内伪造连接自检响应，让主机恢复正常判断。',

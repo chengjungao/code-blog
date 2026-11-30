@@ -227,6 +227,8 @@ onMounted(() => {
 }
 
 .work-media {
+  /* flex 子项默认会被压缩，aspect-ratio 就失效了，版位会塌成一条横带 */
+  flex-shrink: 0;
   aspect-ratio: 16 / 9;
   background: var(--color-surface-strong);
   overflow: hidden;
@@ -249,6 +251,7 @@ onMounted(() => {
 .work-plate {
   position: relative;
   display: flex;
+  flex-shrink: 0;
   align-items: flex-start;
   justify-content: space-between;
   aspect-ratio: 16 / 9;
