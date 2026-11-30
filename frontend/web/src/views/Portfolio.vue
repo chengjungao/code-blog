@@ -4,9 +4,9 @@
       <span class="page-kicker">Portfolio</span>
       <h1 class="page-title">作品集</h1>
       <p class="page-lead">
-        分两条赛道看：<strong>工程作品</strong>是在公司里负责过的系统，要求能扛住线上流量；
-        <strong>个人创作</strong>是一个人从零做完的东西，从绘本到动画片到一张照片变一套表情包。
-        每一条都写了「卡在哪 → 怎么处理」，不放形容词，放数字和取舍。
+        先看<strong>工程作品</strong>——公司里负责过的系统，要求能扛住线上流量；
+        再往下是<strong>个人创作</strong>——一个人从零做完的东西，从绘本到动画片到一张照片变一套表情包。
+        两段分开列，不混排。每一条都写了「卡在哪 → 怎么处理」，不放形容词，放数字和取舍。
       </p>
     </header>
 
@@ -17,30 +17,19 @@
       </div>
     </section>
 
-    <nav class="filter-bar" aria-label="作品筛选">
-      <button
-        v-for="filter in filters"
-        :key="filter.id"
-        type="button"
-        class="filter-chip"
-        :class="{ active: activeTrack === filter.id }"
-        :aria-pressed="activeTrack === filter.id"
-        @click="activeTrack = filter.id"
-      >
-        {{ filter.label }}<span class="chip-count">{{ filter.count }}</span>
-      </button>
-    </nav>
-
     <section
-      v-for="track in visibleTracks"
+      v-for="(track, index) in tracks"
       :key="track.id"
       class="track-section"
       :class="'track-' + track.id"
     >
       <div class="section-head">
         <div>
-          <span class="page-kicker">{{ track.kicker }}</span>
-          <h2>{{ track.title }}</h2>
+          <span class="page-kicker">
+            <span class="track-no">{{ String(index + 1).padStart(2, '0') }}</span>
+            {{ track.kicker }}
+          </span>
+          <h2>{{ track.title }}<em class="track-count">{{ track.works.length }} 件</em></h2>
         </div>
         <p>{{ track.lead }}</p>
       </div>
@@ -111,20 +100,9 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted } from 'vue'
 import { tracks, allWorks } from '../content/works'
 import { setPageMeta } from '../utils/seo'
-
-const activeTrack = ref('all')
-
-const filters = computed(() => [
-  { id: 'all', label: '全部', count: allWorks.length },
-  ...tracks.map(track => ({ id: track.id, label: track.title, count: track.works.length }))
-])
-
-const visibleTracks = computed(() =>
-  activeTrack.value === 'all' ? tracks : tracks.filter(track => track.id === activeTrack.value)
-)
 
 const stats = computed(() => [
   { value: `${allWorks.length}`, label: '件作品' },
@@ -183,62 +161,17 @@ onMounted(() => {
   font-weight: 700;
 }
 
-/* ---------- 筛选 ---------- */
-
-.filter-bar {
-  position: sticky;
-  top: 68px;
-  z-index: 20;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 30px;
-  padding: 10px 0;
-  background: rgba(252, 253, 250, 0.94);
-  backdrop-filter: blur(12px);
-}
-
-.filter-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  padding: 0 14px;
-  border: 1px solid var(--color-border);
-  border-radius: 999px;
-  background: var(--color-surface);
-  color: var(--color-subtle);
-  font-size: 14px;
-  font-weight: 750;
-  cursor: pointer;
-  transition: color 0.2s, border-color 0.2s, background 0.2s;
-}
-
-.filter-chip:hover {
-  border-color: var(--color-accent);
-  color: var(--color-text);
-}
-
-.filter-chip.active {
-  border-color: var(--color-text);
-  background: var(--color-text);
-  color: #fff;
-}
-
-.chip-count {
-  color: var(--color-muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-
-.filter-chip.active .chip-count {
-  color: rgba(255, 255, 255, 0.7);
-}
-
 /* ---------- 赛道标题 ---------- */
 
+/* 两段之间用一条横线硬分开，不靠筛选器切换，也不混排 */
 .track-section {
   margin-top: 46px;
+}
+
+.track-section + .track-section {
+  margin-top: 56px;
+  padding-top: 44px;
+  border-top: 1px solid var(--color-border);
 }
 
 .track-engineering .page-kicker {
@@ -247,6 +180,25 @@ onMounted(() => {
 
 .track-creative .page-kicker {
   color: var(--color-warm);
+}
+
+.track-no {
+  display: inline-block;
+  margin-right: 8px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--color-surface-strong);
+  color: var(--color-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.track-count {
+  margin-left: 10px;
+  color: var(--color-muted);
+  font-size: 14px;
+  font-style: normal;
+  font-weight: 700;
 }
 
 /* ---------- 卡片 ---------- */
@@ -542,14 +494,6 @@ onMounted(() => {
 
   .stat-strip {
     grid-template-columns: repeat(2, 1fr);
-  }
-}
-
-@media (max-width: 900px) {
-  /* 头部在窄屏会折行，吸顶的筛选条会压住内容，直接回到文档流 */
-  .filter-bar {
-    position: static;
-    padding: 6px 0;
   }
 }
 
